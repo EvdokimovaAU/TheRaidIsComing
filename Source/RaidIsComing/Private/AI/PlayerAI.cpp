@@ -1,6 +1,8 @@
 #include "AI/PlayerAI.h"
 #include "AI/EnemyAI.h"
 #include "AI/EnemyTorchbearerAI.h"
+#include "Lighting/DayNightManager.h"
+#include "EngineUtils.h"
 
 #include "Engine/World.h"
 #include "Engine/OverlapResult.h"
@@ -17,6 +19,11 @@ APlayerAI::APlayerAI()
 void APlayerAI::BeginPlay()
 {
     Super::BeginPlay();
+    for (TActorIterator<ADayNightManager> It(GetWorld()); It; ++It)
+    {
+        DayNightManager = *It;
+        break;
+    }
 }
 
 // Поиск врагов в радиусе
@@ -67,7 +74,7 @@ AEnemyAI* APlayerAI::SelectTarget(
 
     for (AEnemyAI* Enemy : Enemies)
     {
-        if (!IsValid(Enemy) || !Enemy->IsAlive())
+        if (!CanTargetEnemy(Enemy))
         {
             continue;
         }
@@ -115,23 +122,9 @@ void APlayerAI::OnTargetDied()
     FindTarget();
 }
 
-void APlayerAI::FindTowerTarget(bool bTowerCanFireAtAllEnemies)
+bool APlayerAI::CanTargetEnemy(const AEnemyAI* Enemy) const
 {
-    if (bTowerCanFireAtAllEnemies)
-    {
-        FindTarget();
-        return;
-    }
-
-    TArray<AEnemyAI*> Enemies = FindEnemiesInRadius();
-    Enemies.RemoveAll([](const AEnemyAI* Enemy)
-    {
-        return !Enemy->IsA<AEnemyTorchbearerAI>();
-    });
-    Target = SelectTarget(Enemies);
-}
-
-bool APlayerAI::IsTargetTorchbearer() const
-{
-    return IsValid(Target.Get()) && Target->IsA<AEnemyTorchbearerAI>();
+    return IsValid(Enemy) && Enemy->IsAlive() &&
+        (!IsValid(DayNightManager) || !DayNightManager->IsNight() ||
+         Enemy->IsA<AEnemyTorchbearerAI>() || Enemy->bRevealedBySearchlight);
 }

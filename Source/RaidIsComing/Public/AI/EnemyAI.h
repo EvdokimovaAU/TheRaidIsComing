@@ -20,6 +20,8 @@ class RAIDISCOMING_API AEnemyAI : public AAIBase
     GENERATED_BODY()
 
 public:
+    // Shared by all towers for the lifetime of this enemy.
+    bool bRevealedBySearchlight = false;
     AEnemyAI();
 
     UPROPERTY(BlueprintAssignable, Category = "AI|Events")

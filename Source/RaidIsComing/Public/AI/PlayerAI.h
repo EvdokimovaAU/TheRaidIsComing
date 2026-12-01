@@ -6,6 +6,7 @@
 #include "PlayerAI.generated.h"
 
 class AEnemyAI;
+class ADayNightManager;
 
 UCLASS()
 class RAIDISCOMING_API APlayerAI : public AAIBase
@@ -37,8 +38,10 @@ public:
     void OnTargetDied();
 
 protected:
-    void FindTowerTarget(bool bTowerCanFireAtAllEnemies);
-    bool IsTargetTorchbearer() const;
+    bool CanTargetEnemy(const AEnemyAI* Enemy) const;
+
+    UPROPERTY(Transient)
+    TObjectPtr<ADayNightManager> DayNightManager;
 
 
     virtual void BeginPlay() override;

@@ -1,6 +1,8 @@
 #include "Searchlight.h"
 
 #include "DayNightManager.h"
+#include "AI/EnemyAI.h"
+#include "Engine/OverlapResult.h"
 #include "InputCoreTypes.h"
 #include "Construction/RICBuilding.h"
 #include "EngineUtils.h"
@@ -335,6 +337,28 @@ void ASearchlight::Tick(float DeltaSeconds)
         RefreshActivation();
         return;
     }
+    UpdateBeamRotation(DeltaSeconds);
+    RevealEnemiesInBeam();
+}
+
+void ASearchlight::RevealEnemiesInBeam()
+{
+    const float Range = SpotLight->AttenuationRadius;
+    if (Range <= 0.f || !SpotLight->bAffectsWorld) return;
+
+    TArray<FOverlapResult> Hits;
+    GetWorld()->OverlapMultiByObjectType(Hits, SpotLight->GetComponentLocation(), FQuat::Identity,
+        FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeSphere(Range));
+    for (const FOverlapResult& Hit : Hits)
+    {
+        auto* Enemy = Cast<AEnemyAI>(Hit.GetActor());
+        if (IsValid(Enemy) && !Enemy->bRevealedBySearchlight && Enemy->IsAlive() && IsActorIlluminated(Enemy))
+            Enemy->bRevealedBySearchlight = true;
+    }
+}
+
+void ASearchlight::UpdateBeamRotation(float DeltaSeconds)
+{
     // Shift changes the aim without changing the light state.
     if (bFollowMouseCursor)
     {

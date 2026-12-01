@@ -8,7 +8,6 @@
 
 class AMageProjectile;
 class USceneComponent;
-class ADayNightManager;
 
 UCLASS()
 class RAIDISCOMING_API AMageTowerAI : public APlayerAI
@@ -58,11 +57,6 @@ private:
     FTimerHandle TargetCheckTimer;
 
     float NextShotTime = 0.0f;
-
-    UPROPERTY(Transient)
-    TObjectPtr<ADayNightManager> DayNightManager = nullptr;
-
-    bool CanFireUnderLighting() const;
 
     void UpdateTower();
 };

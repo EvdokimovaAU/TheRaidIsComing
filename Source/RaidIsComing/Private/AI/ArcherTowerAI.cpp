@@ -3,12 +3,10 @@
 #include "AI/ProjectileArcher.h"
 #include "AI/AIBase.h"
 
-#include "Lighting/DayNightManager.h"
-#include "Lighting/Searchlight.h"
+#include "AI/EnemyAI.h"
 
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
-#include "EngineUtils.h"
 #include "TimerManager.h"
 
 AArcherTowerAI::AArcherTowerAI()
@@ -42,25 +40,6 @@ void AArcherTowerAI::BeginPlay()
         TargetCheckInterval = FMath::Max(0.01f, Settings.TargetCheckInterval);
     }
 
-    UWorld* World = GetWorld();
-    if (!World)
-    {
-        return;
-    }
-
-    for (TActorIterator<ADayNightManager> It(World); It; ++It)
-    {
-        DayNightManager = *It;
-        break;
-    }
-
-    if (!IsValid(DayNightManager))
-    {
-        UE_LOG(LogTemp, Warning,
-            TEXT("[ArcherTower] DayNightManager not found: %s"),
-            *GetName());
-    }
-
     NextShotTime = 0.0f;
 
     GetWorldTimerManager().SetTimer(
@@ -83,68 +62,6 @@ void AArcherTowerAI::SetIlluminationActor(AActor* NewActor)
     IlluminationActor = NewActor;
 }
 
-bool AArcherTowerAI::CanFireUnderLighting() const
-{
-    UWorld* World = GetWorld();
-
-    if (!World)
-    {
-        return false;
-    }
-
-    // If the manager was not found, do not block daytime gameplay.
-    if (!IsValid(DayNightManager))
-    {
-        return true;
-    }
-
-    // Daytime: towers can always fire.
-    if (!DayNightManager->IsNight())
-    {
-        return true;
-    }
-
-    // Nighttime: inspect the actual building actor.
-    const AActor* ActorToCheck = IlluminationActor.Get();
-
-    if (!IsValid(ActorToCheck))
-    {
-        ActorToCheck = GetOwner();
-    }
-
-    if (!IsValid(ActorToCheck))
-    {
-        ActorToCheck = GetAttachParentActor();
-    }
-
-    if (!IsValid(ActorToCheck))
-    {
-        ActorToCheck = this;
-    }
-
-    for (TActorIterator<ASearchlight> It(World); It; ++It)
-    {
-        const ASearchlight* Light = *It;
-
-        if (!IsValid(Light))
-        {
-            continue;
-        }
-
-        if (!Light->IsLightActive())
-        {
-            continue;
-        }
-
-        if (Light->IsActorIlluminated(ActorToCheck))
-        {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 void AArcherTowerAI::UpdateTower()
 {
     if (!IsAlive())
@@ -153,7 +70,7 @@ void AArcherTowerAI::UpdateTower()
         return;
     }
 
-    FindTowerTarget(CanFireUnderLighting());
+    FindTarget();
 
     UWorld* World = GetWorld();
 
@@ -193,7 +110,7 @@ void AArcherTowerAI::Attack()
         return;
     }
 
-    if (!CanAttack() || (!IsTargetTorchbearer() && !CanFireUnderLighting()))
+    if (!CanAttack() || !CanTargetEnemy(Cast<AEnemyAI>(Target.Get())))
     {
         return;
     }

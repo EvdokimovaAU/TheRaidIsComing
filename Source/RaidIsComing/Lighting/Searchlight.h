@@ -98,6 +98,8 @@ private:
     TWeakObjectPtr<APlayerController> InputPlayerController;
 
     void UpdateAimFromCursor();
+    void UpdateBeamRotation(float DeltaSeconds);
+    void RevealEnemiesInBeam();
 
     UFUNCTION()
     void HandleNightStateChanged(bool bNight);
