@@ -4,6 +4,8 @@
 #include "EnemyCombatNavigation.h"
 #include "Construction/RICBuilding.h"
 #include "AIController.h"
+#include "Algo/BinarySearch.h"
+#include "NavFilters/NavigationQueryFilter.h"
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
 #include "Navigation/PathFollowingComponent.h"
@@ -14,7 +16,7 @@
 
 namespace
 {
-bool ProjectMeetingSlot(AEnemyAI* Member, const FVector& Candidate, FVector& Out)
+bool ProjectMeetingSlot(AEnemyAI* Member, const FVector& Candidate, const FCollisionQueryParams& Params, FVector& Out)
 {
     auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(Member->GetWorld());
     FNavLocation Projected;
@@ -22,8 +24,6 @@ bool ProjectMeetingSlot(AEnemyAI* Member, const FVector& Candidate, FVector& Out
         FVector::Dist2D(Candidate, Projected.Location) > 30.f ||
         !EnemyCombatNavigation::HasCompletePath(Member, Projected.Location)) return false;
     const auto* Capsule = Member->GetCapsuleComponent();
-    FCollisionQueryParams Params(SCENE_QUERY_STAT(EscortMeeting), false, Member);
-    for (TActorIterator<AEnemyAI> It(Member->GetWorld()); It; ++It) Params.AddIgnoredActor(*It);
     const FVector Center = Projected.Location + FVector(0.f, 0.f, Capsule->GetScaledCapsuleHalfHeight() + 2.f);
     if (Member->GetWorld()->OverlapBlockingTestByChannel(Center, FQuat::Identity, ECC_Pawn,
         FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius(),
@@ -54,9 +54,9 @@ bool AEnemyMageAI::BindSpawnCompanion(AEnemySwordsmanAI* Ally)
 FVector AEnemyMageAI::PointOnEscortRoute(float Progress) const
 {
     if (EscortRoute.IsEmpty()) return GetActorLocation();
-    for (int32 Index = 1; Index < EscortRoute.Num(); ++Index)
+    const int32 Index = FMath::Max(1, Algo::LowerBound(EscortRouteDistances, Progress));
+    if (Index < EscortRoute.Num())
     {
-        if (Progress > EscortRouteDistances[Index]) continue;
         const float Length = EscortRouteDistances[Index] - EscortRouteDistances[Index - 1];
         return FMath::Lerp(EscortRoute[Index - 1], EscortRoute[Index],
             FMath::Clamp((Progress - EscortRouteDistances[Index - 1]) / FMath::Max(1.f, Length), 0.f, 1.f));
@@ -67,9 +67,10 @@ FVector AEnemyMageAI::PointOnEscortRoute(float Progress) const
 float AEnemyMageAI::ProjectOntoEscortRoute(const FVector& Position, float MinProgress, float MaxProgress) const
 {
     float Best = MinProgress, Distance = TNumericLimits<float>::Max();
-    for (int32 Index = 1; Index < EscortRoute.Num(); ++Index)
+    const int32 First = FMath::Max(1, Algo::LowerBound(EscortRouteDistances, MinProgress));
+    for (int32 Index = First; Index < EscortRoute.Num(); ++Index)
     {
-        if (EscortRouteDistances[Index] < MinProgress || EscortRouteDistances[Index - 1] > MaxProgress) continue;
+        if (EscortRouteDistances[Index - 1] > MaxProgress) break;
         FVector A = EscortRoute[Index - 1], B = EscortRoute[Index];
         A.Z = B.Z = Position.Z;
         const float Length = FVector::Dist2D(A, B);
@@ -123,10 +124,24 @@ void AEnemyMageAI::IssueEscortMove(AEnemyAI* Member, const FVector& Goal, float 
     if (FVector::Dist2D(Member->GetActorLocation(), Goal) <= 10.f) return;
     // Full paths to corridor points only. Replacing an advancing waypoint does
     // not call StopMovement or zero character velocity.
-    if (!EnemyCombatNavigation::HasCompletePath(Member, Goal)) return;
+    FAIMoveRequest Request(Goal);
+    Request.SetAcceptanceRadius(EnemyCombatNavigation::AcceptanceRadius)
+        .SetReachTestIncludesAgentRadius(false).SetProjectGoalLocation(false)
+        .SetAllowPartialPath(false).SetCanStrafe(false)
+        .SetNavigationFilter(AI->GetDefaultNavigationFilterClass());
+    FPathFindingQuery Query;
+    if (!AI->BuildPathfindingQuery(Request, Query)) return;
+    FNavPathSharedPtr Path;
+    AI->FindPathForMoveRequest(Request, Query, Path);
+    if (!Path.IsValid() || !Path->IsValid() || Path->IsPartial()) return;
+    const auto& Points = Path->GetPathPoints();
+    if (Points.IsEmpty() ||
+        FVector::Dist2D(Points[0].Location, Member->GetActorLocation()) > EnemyCombatNavigation::AcceptanceRadius ||
+        FVector::Dist2D(Points.Last().Location, Goal) > EnemyCombatNavigation::AcceptanceRadius) return;
+    if (!AI->RequestMove(Request, Path).IsValid()) return;
+    AI->bAllowStrafe = false;
     Move.Goal = Goal;
     Move.bIssued = true;
-    AI->MoveToLocation(Goal, EnemyCombatNavigation::AcceptanceRadius, false, true, false, false, nullptr, false);
 }
 
 void AEnemyMageAI::UpdateEscortMarch()
@@ -210,6 +225,8 @@ bool AEnemyMageAI::ReserveRecruit(AEnemySwordsmanAI* Ally)
     const float Radius = FMath::Max(GetCapsuleComponent()->GetScaledCapsuleRadius(),
         Ally->GetCapsuleComponent()->GetScaledCapsuleRadius());
     const float Spacing = Radius * 2.f + 12.f;
+    FCollisionQueryParams Params(SCENE_QUERY_STAT(EscortMeeting), false);
+    for (TActorIterator<AEnemyAI> It(GetWorld()); It; ++It) Params.AddIgnoredActor(*It);
     for (int32 Attempt = 0; Attempt < 3; ++Attempt)
     {
         const float At = FMath::Min(Progress + Attempt * Spacing, EscortRouteDistances.Last());
@@ -218,7 +235,7 @@ bool AEnemyMageAI::ReserveRecruit(AEnemySwordsmanAI* Ally)
         const FVector Right = FVector::CrossProduct(FVector::UpVector, Direction);
         TMap<TWeakObjectPtr<AEnemyAI>, FVector> Slots;
         FVector Slot;
-        if (!ProjectMeetingSlot(this, Center, Slot)) continue;
+        if (!ProjectMeetingSlot(this, Center, Params, Slot)) continue;
         if (EnemyCombatNavigation::SurfaceDistance(Slot + FVector(0.f, 0.f,
             GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), Cast<ARICBuilding>(Capitol.Get())) <=
             CapitolRecruitmentExclusionDistance) continue;
@@ -227,10 +244,10 @@ bool AEnemyMageAI::ReserveRecruit(AEnemySwordsmanAI* Ally)
         for (const auto& Weak : EscortGroup)
             if (Weak.IsValid() && JoinedEscort.Contains(Weak))
             {
-                if (!ProjectMeetingSlot(Weak.Get(), Center - Right * Spacing, Slot)) { bValid = false; break; }
+                if (!ProjectMeetingSlot(Weak.Get(), Center - Right * Spacing, Params, Slot)) { bValid = false; break; }
                 Slots.Add(Weak.Get(), Slot);
             }
-        if (!bValid || !ProjectMeetingSlot(Ally, Center + Right * Spacing, Slot)) continue;
+        if (!bValid || !ProjectMeetingSlot(Ally, Center + Right * Spacing, Params, Slot)) continue;
         Slots.Add(Ally, Slot);
         TArray<FVector> Positions;
         Slots.GenerateValueArray(Positions);

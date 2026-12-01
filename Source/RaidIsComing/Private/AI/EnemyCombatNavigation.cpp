@@ -249,11 +249,6 @@ namespace EnemyCombatNavigation
             Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
             if (Enemy->GetWorld()->OverlapAnyTestByObjectType(Position + FVector(0.f, 0.f, 2.f),
                 FQuat::Identity, Objects, FCollisionShape::MakeCapsule(Radius, HalfHeight - 2.f), Params)) continue;
-            auto* Path = Nav->FindPathToLocationSynchronously(Enemy->GetWorld(),
-                Enemy->GetActorLocation(), Candidate, Enemy);
-            if (!IsValid(Path) || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.IsEmpty() ||
-                FVector::Dist2D(Path->PathPoints[0], Enemy->GetActorLocation()) > AcceptanceRadius ||
-                FVector::Dist2D(Path->PathPoints.Last(), Candidate) > AcceptanceRadius) continue;
             // Path following may stop anywhere in its acceptance circle. Door
             // openings make a ray-based surface query discontinuous, so validate
             // that circle rather than treating the exact goal as sufficient.
@@ -267,6 +262,11 @@ namespace EnemyCombatNavigation
                 { bStableReach = false; break; }
             }
             if (!bStableReach) continue;
+            auto* Path = Nav->FindPathToLocationSynchronously(Enemy->GetWorld(),
+                Enemy->GetActorLocation(), Candidate, Enemy);
+            if (!IsValid(Path) || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.IsEmpty() ||
+                FVector::Dist2D(Path->PathPoints[0], Enemy->GetActorLocation()) > AcceptanceRadius ||
+                FVector::Dist2D(Path->PathPoints.Last(), Candidate) > AcceptanceRadius) continue;
             const double Length = Path->GetPathLength();
             if (Length < BestLength)
             {
