@@ -1,5 +1,8 @@
 #include "AI/PlayerAI.h"
 #include "AI/EnemyAI.h"
+#include "AI/EnemyTorchbearerAI.h"
+#include "Lighting/DayNightManager.h"
+#include "EngineUtils.h"
 
 #include "Engine/World.h"
 #include "Engine/OverlapResult.h"
@@ -16,6 +19,11 @@ APlayerAI::APlayerAI()
 void APlayerAI::BeginPlay()
 {
     Super::BeginPlay();
+    for (TActorIterator<ADayNightManager> It(GetWorld()); It; ++It)
+    {
+        DayNightManager = *It;
+        break;
+    }
 }
 
 // Поиск врагов в радиусе
@@ -66,7 +74,7 @@ AEnemyAI* APlayerAI::SelectTarget(
 
     for (AEnemyAI* Enemy : Enemies)
     {
-        if (!IsValid(Enemy) || !Enemy->IsAlive())
+        if (!CanTargetEnemy(Enemy))
         {
             continue;
         }
@@ -112,4 +120,11 @@ void APlayerAI::OnTargetDied()
     Target = nullptr;
 
     FindTarget();
+}
+
+bool APlayerAI::CanTargetEnemy(const AEnemyAI* Enemy) const
+{
+    return IsValid(Enemy) && Enemy->IsAlive() &&
+        (!IsValid(DayNightManager) || !DayNightManager->IsNight() ||
+         Enemy->IsA<AEnemyTorchbearerAI>() || Enemy->bRevealedBySearchlight);
 }

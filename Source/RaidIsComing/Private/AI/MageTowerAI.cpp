@@ -3,12 +3,10 @@
 #include "AI/MageProjectile.h"
 #include "AI/AIBase.h"
 
-#include "Lighting/DayNightManager.h"
-#include "Lighting/Searchlight.h"
+#include "AI/EnemyAI.h"
 
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
-#include "EngineUtils.h"
 #include "TimerManager.h"
 
 AMageTowerAI::AMageTowerAI()
@@ -46,26 +44,6 @@ void AMageTowerAI::BeginPlay()
         SplashRadius = FMath::Max(0.0f, Settings.SplashRadius);
     }
 
-    UWorld* World = GetWorld();
-
-    if (!World)
-    {
-        return;
-    }
-
-    for (TActorIterator<ADayNightManager> It(World); It; ++It)
-    {
-        DayNightManager = *It;
-        break;
-    }
-
-    if (!IsValid(DayNightManager))
-    {
-        UE_LOG(LogTemp, Warning,
-            TEXT("[MageTower] DayNightManager not found: %s"),
-            *GetName());
-    }
-
     NextShotTime = 0.0f;
 
     GetWorldTimerManager().SetTimer(
@@ -88,77 +66,11 @@ void AMageTowerAI::SetIlluminationActor(AActor* NewActor)
     IlluminationActor = NewActor;
 }
 
-bool AMageTowerAI::CanFireUnderLighting() const
-{
-    UWorld* World = GetWorld();
-
-    if (!World)
-    {
-        return false;
-    }
-
-    if (!IsValid(DayNightManager))
-    {
-        return true;
-    }
-
-    // No lighting restrictions during daytime.
-    if (!DayNightManager->IsNight())
-    {
-        return true;
-    }
-
-    const AActor* ActorToCheck = IlluminationActor.Get();
-
-    if (!IsValid(ActorToCheck))
-    {
-        ActorToCheck = GetOwner();
-    }
-
-    if (!IsValid(ActorToCheck))
-    {
-        ActorToCheck = GetAttachParentActor();
-    }
-
-    if (!IsValid(ActorToCheck))
-    {
-        ActorToCheck = this;
-    }
-
-    for (TActorIterator<ASearchlight> It(World); It; ++It)
-    {
-        const ASearchlight* Light = *It;
-
-        if (!IsValid(Light))
-        {
-            continue;
-        }
-
-        if (!Light->IsLightActive())
-        {
-            continue;
-        }
-
-        if (Light->IsActorIlluminated(ActorToCheck))
-        {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 void AMageTowerAI::UpdateTower()
 {
     if (!IsAlive())
     {
         GetWorldTimerManager().ClearTimer(TargetCheckTimer);
-        return;
-    }
-
-    if (!CanFireUnderLighting())
-    {
-        Target = nullptr;
         return;
     }
 
@@ -202,7 +114,7 @@ void AMageTowerAI::Attack()
         return;
     }
 
-    if (!CanFireUnderLighting() || !CanAttack())
+    if (!CanAttack() || !CanTargetEnemy(Cast<AEnemyAI>(Target.Get())))
     {
         return;
     }

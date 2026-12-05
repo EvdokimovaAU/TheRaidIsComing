@@ -1,6 +1,8 @@
 
 #include "AI/EnemyTorchbearerAI.h"
 #include "AI/BurningComponent.h"
+#include "AIController.h"
+#include "Navigation/PathFollowingComponent.h"
 
 #include "Construction/RICBuilding.h"
 #include "Construction/RICBuildTypes.h"
@@ -10,6 +12,7 @@
 #include "NiagaraComponent.h"
 #include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -117,8 +120,12 @@ float AEnemyTorchbearerAI::GetDistanceToBuilding(
 
     const FVector MyLocation = GetActorLocation();
 
-    const FBox Bounds =
-        Building->GetComponentsBoundingBox();
+    FBox Bounds = Building->GetComponentsBoundingBox();
+    if (Building->BuildingType == ERICBuildingType::Capitol && IsValid(Building->BuildingMesh) &&
+        !Building->BuildingMesh->IsQueryCollisionEnabled() && Building->BuildingMesh->GetStaticMesh())
+    {
+        Bounds = Building->BuildingMesh->Bounds.GetBox();
+    }
 
     if (!Bounds.IsValid)
     {
@@ -324,6 +331,13 @@ void AEnemyTorchbearerAI::UpdateBehavior()
 
         StartIgnition(Wall);
         return;
+    }
+
+    // A navmesh rebuild can abort an otherwise successful move after it was issued.
+    if (const auto* AI = Cast<AAIController>(GetController());
+        AI && AI->GetMoveStatus() == EPathFollowingStatus::Idle && IsValid(CurrentTarget))
+    {
+        MoveToTarget();
     }
 }
 

@@ -5,6 +5,12 @@
 #include "Construction/RICBuilding.h"
 
 #include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Button.h"
+#include "Components/ButtonSlot.h"
+#include "Components/Image.h"
+#include "Engine/Texture2D.h"
+#include "UObject/ConstructorHelpers.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/World.h"
@@ -12,6 +18,8 @@
 UVictoryScreenComponent::UVictoryScreenComponent()
 {
     PrimaryComponentTick.bCanEverTick = false;
+    static ConstructorHelpers::FObjectFinder<UTexture2D> Texture(TEXT("/Game/Assets/UI/NextLevel.NextLevel"));
+    NextLevelTexture = Texture.Object;
 }
 
 void UVictoryScreenComponent::BeginPlay()
@@ -19,6 +27,10 @@ void UVictoryScreenComponent::BeginPlay()
     Super::BeginPlay();
 
     WaveManager = Cast<AWaveManager>(GetOwner());
+    const FString MapName = UGameplayStatics::GetCurrentLevelName(this);
+    if (MapName == TEXT("Level_1")) NextLevelName = TEXT("/Game/Levels/Level_2");
+    else if (MapName == TEXT("Level_2")) NextLevelName = TEXT("/Game/Levels/Level_3");
+    else if (MapName == TEXT("Level_3")) NextLevelName = NAME_None;
 
     if (!IsValid(WaveManager))
     {
@@ -97,9 +109,9 @@ void UVictoryScreenComponent::ShowVictory()
 
     if (!VictoryWidgetClass)
     {
-        UE_LOG(LogTemp, Error,
-            TEXT("[Victory] VictoryWidgetClass not assigned"));
-        return;
+        VictoryWidgetClass = LoadClass<UUserWidget>(nullptr,
+            TEXT("/Game/UI/All_WBP/WBP_VictoryScreen.WBP_VictoryScreen_C"));
+        if (!VictoryWidgetClass) return;
     }
 
     UUserWidget* NewWidget =
@@ -117,8 +129,53 @@ void UVictoryScreenComponent::ShowVictory()
 
     VictoryWidget = NewWidget;
     bVictoryShown = true;
-
     VictoryWidget->AddToViewport(100);
+
+    if (auto* Button = Cast<UButton>(VictoryWidget->GetWidgetFromName(TEXT("NextLevel"))))
+    {
+        Button->OnClicked.Clear();
+        Button->OnClicked.AddDynamic(this, &UVictoryScreenComponent::LoadNextLevel);
+        Button->SetIsEnabled(!NextLevelName.IsNone());
+        if (NextLevelName.IsNone())
+        {
+            Button->SetVisibility(ESlateVisibility::Collapsed);
+        }
+        else if (NextLevelTexture)
+        {
+            VictoryWidget->ForceLayoutPrepass();
+            auto* Menu = Cast<UButton>(VictoryWidget->GetWidgetFromName(TEXT("ToMenu")));
+            const FVector2D Size = Menu ? Menu->GetDesiredSize() : FVector2D(476, 109);
+            Button->SetVisibility(ESlateVisibility::Visible);
+            auto* Image = VictoryWidget->WidgetTree->ConstructWidget<UImage>();
+            FSlateBrush Artwork;
+            Artwork.SetResourceObject(NextLevelTexture);
+            Artwork.SetImageSize(Size);
+            Image->SetBrush(Artwork);
+            Image->SetVisibility(ESlateVisibility::HitTestInvisible);
+            FButtonStyle Style = Button->GetStyle();
+            for (FSlateBrush* Brush : { &Style.Normal, &Style.Hovered, &Style.Pressed })
+            {
+                Brush->SetResourceObject(nullptr);
+                Brush->DrawAs = ESlateBrushDrawType::NoDrawType;
+                Brush->TintColor = FLinearColor::White;
+                Brush->SetImageSize(Size);
+            }
+            Style.NormalPadding = Style.PressedPadding = FMargin(0);
+            if (auto* Slot = Cast<UButtonSlot>(Button->SetContent(Image)))
+            {
+                Slot->SetPadding(FMargin(0));
+                Slot->SetHorizontalAlignment(HAlign_Fill);
+                Slot->SetVerticalAlignment(VAlign_Fill);
+            }
+            Button->SetStyle(Style);
+
+        }
+    }
+    if (auto* Button = Cast<UButton>(VictoryWidget->GetWidgetFromName(TEXT("ToMenu"))))
+    {
+        Button->OnClicked.Clear();
+        Button->OnClicked.AddDynamic(this, &UVictoryScreenComponent::LoadMainMenu);
+    }
 
     FInputModeUIOnly InputMode;
 
@@ -149,12 +206,7 @@ void UVictoryScreenComponent::OpenLevelByName(
         return;
     }
 
-    UGameplayStatics::SetGamePaused(this, false);
-
-    UGameplayStatics::OpenLevel(
-        this,
-        LevelName
-    );
+    RICLevelTravel::OpenLevel(UGameplayStatics::GetPlayerController(this, 0), LevelName);
 }
 
 void UVictoryScreenComponent::RestartLevel()
@@ -171,10 +223,13 @@ void UVictoryScreenComponent::RestartLevel()
 
 void UVictoryScreenComponent::LoadNextLevel()
 {
-    OpenLevelByName(NextLevelName);
+    if (bVictoryShown && !NextLevelName.IsNone()) OpenLevelByName(NextLevelName);
 }
 
 void UVictoryScreenComponent::LoadMainMenu()
 {
-    OpenLevelByName(MainMenuLevelName);
+    if (MainMenuLevelName.IsNone())
+        RICLevelTravel::OpenMainMenu(UGameplayStatics::GetPlayerController(this, 0));
+    else
+        OpenLevelByName(MainMenuLevelName);
 }

@@ -92,11 +92,14 @@ protected:
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+    float CapitolMinPitch = -45.f;
     bool bHasAimLocation = false;
     FVector AimLocation = FVector::ZeroVector;
     TWeakObjectPtr<APlayerController> InputPlayerController;
 
     void UpdateAimFromCursor();
+    void UpdateBeamRotation(float DeltaSeconds);
+    void RevealEnemiesInBeam();
 
     UFUNCTION()
     void HandleNightStateChanged(bool bNight);

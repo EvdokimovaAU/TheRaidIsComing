@@ -1,8 +1,12 @@
 
 #include "RICBuilding.h"
+#include "UI/RICOverheadHealthBar.h"
 
 #include "AI/GameBalanceManager.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/BoxComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "NavAreas/NavArea_Null.h"
 
 ARICBuilding::ARICBuilding()
 {
@@ -18,6 +22,18 @@ ARICBuilding::ARICBuilding()
     BuildingMesh->SetSimulatePhysics(false);
 
     SetCanBeDamaged(false);
+}
+
+void ARICBuilding::PreRegisterAllComponents()
+{
+    if (BuildingType == ERICBuildingType::ArcherTower ||
+        BuildingType == ERICBuildingType::MageTower ||
+        BuildingType == ERICBuildingType::Barrier)
+    {
+        BuildingMesh->SetCanEverAffectNavigation(false);
+    }
+
+    Super::PreRegisterAllComponents();
 }
 
 bool ARICBuilding::IsDestructible() const
@@ -82,6 +98,14 @@ void ARICBuilding::BeginPlay()
             MaxHP = 100.0f;
         }
 
+        if (BuildingType == ERICBuildingType::Barrier)
+        {
+            const FString Level = UGameplayStatics::GetCurrentLevelName(this);
+            if (Level == TEXT("Level_2") || Level == TEXT("Level_3"))
+            {
+                MaxHP *= 2.f;
+            }
+        }
         CurrentHP = MaxHP;
     }
     else
@@ -89,6 +113,35 @@ void ARICBuilding::BeginPlay()
         CurrentHP = 0.0f;
     }
 
+    if (BuildingType == ERICBuildingType::Barrier && BuildingMesh->GetStaticMesh() &&
+        BuildingMesh->IsCollisionEnabled())
+    {
+        // An area modifier updates walkability without exporting the fence mesh
+        // as new geometry on every placement and removal.
+        const FBoxSphereBounds MeshBounds = BuildingMesh->CalcBounds(FTransform::Identity);
+        auto* NavigationObstacle = NewObject<UBoxComponent>(this, TEXT("BarrierNavigationObstacle"));
+        NavigationObstacle->SetupAttachment(BuildingMesh);
+        NavigationObstacle->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        NavigationObstacle->SetGenerateOverlapEvents(false);
+        NavigationObstacle->SetBoxExtent(MeshBounds.BoxExtent + FVector(0, 0, 30));
+        NavigationObstacle->SetRelativeLocation(MeshBounds.Origin);
+        NavigationObstacle->bDynamicObstacle = true;
+        NavigationObstacle->SetAreaClassOverride(UNavArea_Null::StaticClass());
+        NavigationObstacle->SetCanEverAffectNavigation(true);
+        NavigationObstacle->RegisterComponent();
+    }
+
+    if (BuildingType == ERICBuildingType::Capitol)
+    {
+        FVector Center, Extent;
+        GetActorBounds(false, Center, Extent);
+        const float RoofClearance = FMath::Max(25.f, 0.5f * Extent.GetAbsMax());
+        URICOverheadHealthBar::Attach(this, Center + FVector::UpVector * (Extent.Z + RoofClearance),
+            FIntPoint(168, 16), TAttribute<FVector2D>::CreateWeakLambda(this, [this]()
+            {
+                return FVector2D(CurrentHP, MaxHP);
+            }), true);
+    }
     UE_LOG(
         LogTemp,
         Log,

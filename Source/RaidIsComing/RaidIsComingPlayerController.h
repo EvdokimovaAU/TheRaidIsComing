@@ -72,6 +72,7 @@ protected:
 
 
     virtual void BeginPlay() override;
+    virtual bool InputKey(const FInputKeyEventArgs& Params) override;
     virtual void SetupInputComponent() override;
     void OnConstructionClick();
 
@@ -95,6 +96,22 @@ protected:
     TSubclassOf<URICBuildMenuWidget> BuildMenuWidgetClass;
 
 private:
+    bool bIntroTrainingShown = false;
+    UPROPERTY(Transient)
+    TObjectPtr<class UUserWidget> IntroTraining;
+    void HandleTrainingWidgetAdded(class UWidget* Widget, class ULocalPlayer* WidgetPlayer);
+
+    UFUNCTION()
+    void FinishIntroTraining(int32 WaveNumber);
+
+    UFUNCTION()
+    void ShowSearchlightTraining(bool bNight);
+
+    TSharedPtr<class SWidget> PauseMenu;
+    void OpenPauseMenu();
+    void RemovePauseMenu();
+    void ResumeFromPause();
+
     friend class URICStartAttackButton;
 
     TWeakObjectPtr<AWaveManager> StartAttackWaveManager;

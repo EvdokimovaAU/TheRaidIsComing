@@ -2,11 +2,17 @@
 
 #include "RaidIsComingPlayerController.h"
 #include "AI/WaveManager.h"
+#include "Lighting/DayNightManager.h"
+#include "RICLevelTravel.h"
 
 #include "Construction/RICBuilding.h"
 #include "UI/RICBuildMenuWidget.h"
 #include "UI/RICStartAttackButton.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
+#include "Blueprint/GameViewportSubsystem.h"
+#include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/PanelWidget.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
@@ -18,14 +24,126 @@
 #include "Components/InputComponent.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "TimerManager.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/Pawn.h"
 #include "InputCoreTypes.h"
+#include "InputKeyEventArgs.h"
 #include "Navigation/PathFollowingComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 #include "RaidIsComing.h"
+#include "Engine/GameViewportClient.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/Text/STextBlock.h"
+
+namespace
+{
+class SPausePanel : public SBorder
+{
+public:
+    FSimpleDelegate Resume;
+    virtual bool SupportsKeyboardFocus() const override { return true; }
+    virtual FReply OnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override
+    {
+        if (Event.GetKey() == EKeys::Escape)
+        {
+            if (!Event.IsRepeat())
+            {
+                Resume.ExecuteIfBound();
+            }
+            return FReply::Handled();
+        }
+        return SBorder::OnPreviewKeyDown(Geometry, Event);
+    }
+};
+}
+
+void ARaidIsComingPlayerController::OpenPauseMenu()
+{
+    UGameViewportClient* Viewport = GetWorld()->GetGameViewport();
+    if (!Viewport || PauseMenu.IsValid() || IsPaused() ||
+        UGameplayStatics::GetCurrentLevelName(this) == TEXT("Main_Menu") || !SetPause(true))
+    {
+        return;
+    }
+
+    TSharedRef<SVerticalBox> Items = SNew(SVerticalBox);
+    Items->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(0, 0, 0, 16)
+    [
+        SNew(STextBlock).Text(NSLOCTEXT("Pause", "Title", "Пауза"))
+    ];
+    auto AddButton = [&Items](FText Label, FOnClicked Action)
+    {
+        Items->AddSlot().AutoHeight().Padding(0, 4)
+        [
+            SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(16, 8))
+            .Text(Label).OnClicked(Action)
+        ];
+    };
+    AddButton(NSLOCTEXT("Pause", "Restart", "Перезапустить уровень"), FOnClicked::CreateWeakLambda(this, [this]()
+    {
+        RemovePauseMenu();
+        RICLevelTravel::RestartCurrentLevel(this);
+        return FReply::Handled();
+    }));
+    AddButton(NSLOCTEXT("Pause", "Menu", "Выйти в меню"), FOnClicked::CreateWeakLambda(this, [this]()
+    {
+        RemovePauseMenu();
+        RICLevelTravel::OpenMainMenu(this);
+        return FReply::Handled();
+    }));
+    AddButton(NSLOCTEXT("Pause", "Quit", "Выйти из игры"), FOnClicked::CreateWeakLambda(this, [this]()
+    {
+        UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false);
+        return FReply::Handled();
+    }));
+
+    TSharedRef<SPausePanel> Panel = SNew(SPausePanel)
+        .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+        .BorderBackgroundColor(FLinearColor(0, 0, 0, 0.55f))
+        .HAlign(HAlign_Center).VAlign(VAlign_Center)
+        [
+            SNew(SBorder).Padding(24)
+            [
+                SNew(SBox).WidthOverride(260)[Items]
+            ]
+        ];
+    Panel->Resume.BindUObject(this, &ThisClass::ResumeFromPause);
+    PauseMenu = Panel;
+    Viewport->AddViewportWidgetContent(Panel, 10000);
+    FInputModeUIOnly Mode;
+    Mode.SetWidgetToFocus(Panel);
+    SetInputMode(Mode);
+    bShowMouseCursor = true;
+}
+
+void ARaidIsComingPlayerController::RemovePauseMenu()
+{
+    if (PauseMenu.IsValid())
+    {
+        if (UGameViewportClient* Viewport = GetWorld()->GetGameViewport())
+        {
+            Viewport->RemoveViewportWidgetContent(PauseMenu.ToSharedRef());
+        }
+        PauseMenu.Reset();
+    }
+}
+
+void ARaidIsComingPlayerController::ResumeFromPause()
+{
+    if (SetPause(false))
+    {
+        RemovePauseMenu();
+        SetGameplayInputMode(BuildMenuWidget || StartAttackButton.IsValid());
+    }
+}
 
 ARaidIsComingPlayerController::ARaidIsComingPlayerController()
 {
@@ -56,6 +174,28 @@ void ARaidIsComingPlayerController::BeginPlay()
     Super::BeginPlay();
     if (IsLocalPlayerController())
     {
+        if (UGameViewportSubsystem* Viewport = UGameViewportSubsystem::Get())
+        {
+            Viewport->OnWidgetAdded.AddUObject(this, &ThisClass::HandleTrainingWidgetAdded);
+        }
+        for (TObjectIterator<UUserWidget> Widget; Widget; ++Widget)
+        {
+            if (Widget->GetWorld() == GetWorld() && Widget->IsInViewport())
+            {
+                HandleTrainingWidgetAdded(*Widget, Widget->GetOwningLocalPlayer());
+            }
+        }
+        for (TActorIterator<AWaveManager> It(GetWorld()); It; ++It)
+        {
+            It->OnWaveStarted.AddUniqueDynamic(this, &ThisClass::FinishIntroTraining);
+        }
+        if (UGameplayStatics::GetCurrentLevelName(this) == TEXT("Level_1"))
+        {
+            for (TActorIterator<ADayNightManager> It(GetWorld()); It; ++It)
+            {
+                It->OnNightStateChanged.AddUniqueDynamic(this, &ThisClass::ShowSearchlightTraining);
+            }
+        }
         for (TObjectIterator<UWidgetComponent> Widget; Widget; ++Widget)
         {
             const UClass* WidgetClass = Widget->GetWidgetClass();
@@ -70,6 +210,62 @@ void ARaidIsComingPlayerController::BeginPlay()
         }
     }
     ConstructionComponent->OnPlacementRejected.AddUniqueDynamic(this, &ThisClass::HandlePlacementRejected);
+}
+
+void ARaidIsComingPlayerController::HandleTrainingWidgetAdded(UWidget* Widget, ULocalPlayer* WidgetPlayer)
+{
+    auto* Training = Cast<UUserWidget>(Widget);
+    if (!Training || Training->GetWorld() != GetWorld() ||
+        (WidgetPlayer && WidgetPlayer != GetLocalPlayer()) ||
+        Training->GetClass()->GetPathName() != TEXT("/Game/UI/WBP_Training.WBP_Training_C")) return;
+
+    if (Training == IntroTraining) return;
+    if (!bIntroTrainingShown)
+    {
+        bIntroTrainingShown = true;
+        IntroTraining = Training;
+        return;
+    }
+    Training->SetVisibility(ESlateVisibility::Collapsed);
+    GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(Training, &UUserWidget::RemoveFromParent));
+}
+
+void ARaidIsComingPlayerController::FinishIntroTraining(int32)
+{
+    bIntroTrainingShown = true;
+    if (!IsValid(IntroTraining) || UGameplayStatics::GetCurrentLevelName(this) != TEXT("Level_1")) return;
+    if (const auto* Lighting = Cast<ADayNightManager>(
+        UGameplayStatics::GetActorOfClass(this, ADayNightManager::StaticClass()));
+        Lighting && Lighting->IsNight()) return;
+    IntroTraining->SetVisibility(ESlateVisibility::Collapsed);
+}
+
+void ARaidIsComingPlayerController::ShowSearchlightTraining(bool bNight)
+{
+    if (!bNight || !IsValid(IntroTraining)) return;
+    if (!IntroTraining->IsInViewport()) IntroTraining->AddToViewport();
+    IntroTraining->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    // The intro and the searchlight share one Blueprint. Detach the intro
+    // elements so its timers cannot make the mouse and build hints reappear.
+    UWidget* ShiftHint = IntroTraining->GetWidgetFromName(TEXT("Shift"));
+    TArray<UWidget*> TrainingWidgets;
+    IntroTraining->WidgetTree->GetAllWidgets(TrainingWidgets);
+    for (UWidget* Widget : TrainingWidgets)
+    {
+        if (Widget != ShiftHint && !Widget->IsA<UPanelWidget>()) Widget->RemoveFromParent();
+    }
+    // Update the original Blueprint immediately instead of waiting for its timer.
+    if (UFunction* CheckNight = IntroTraining->FindFunction(TEXT("CheckNight"));
+        CheckNight && CheckNight->ParmsSize == 0)
+    {
+        IntroTraining->ProcessEvent(CheckNight, nullptr);
+    }
+    if (ShiftHint)
+    {
+        ShiftHint->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+        UE_LOG(LogTemp, Log, TEXT("[Training] Searchlight visual: %s"), *ShiftHint->GetName());
+    }
+    UE_LOG(LogTemp, Log, TEXT("[Training] Restored %s for searchlight"), *IntroTraining->GetClass()->GetName());
 }
 
 void ARaidIsComingPlayerController::OnConstructionClick()
@@ -95,6 +291,21 @@ void ARaidIsComingPlayerController::OnConstructionClick()
         return;
     }
     OpenBuildMenu();
+}
+
+bool ARaidIsComingPlayerController::InputKey(const FInputKeyEventArgs& Params)
+{
+    // The gameplay controller Blueprint also binds Escape to QuitGame.
+    if (Params.Key == EKeys::Escape && IsLocalPlayerController() &&
+        UGameplayStatics::GetCurrentLevelName(this) != TEXT("Main_Menu"))
+    {
+        if (Params.Event == IE_Pressed)
+        {
+            OpenPauseMenu();
+        }
+        return true;
+    }
+    return Super::InputKey(Params);
 }
 
 void ARaidIsComingPlayerController::SetupInputComponent()
@@ -674,7 +885,12 @@ void ARaidIsComingPlayerController::HandlePlacementRejected(const FText& Reason)
 
 void ARaidIsComingPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    if (UGameViewportSubsystem* Viewport = UGameViewportSubsystem::Get())
+    {
+        Viewport->OnWidgetAdded.RemoveAll(this);
+    }
     ClearStartAttackButton();
     CloseBuildMenu();
+    RemovePauseMenu();
     Super::EndPlay(EndPlayReason);
 }

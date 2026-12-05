@@ -26,10 +26,30 @@ namespace EnemyCombatNavigation
             Component->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block;
     }
 
+    // Some Capitol blueprints use a visual mesh with collision disabled.
+    // In that case its local footprint supplies the melee surface and attack slots.
+    static const UStaticMeshComponent* GetVisualCapitolSurface(const ARICBuilding* Building,
+        const TInlineComponentArray<UPrimitiveComponent*>& Components)
+    {
+        if (Building->BuildingType != ERICBuildingType::Capitol ||
+            !IsValid(Building->BuildingMesh) || !Building->BuildingMesh->GetStaticMesh()) return nullptr;
+        for (const auto* Component : Components)
+            if (IsCombatCollision(Component)) return nullptr;
+        return Building->BuildingMesh;
+    }
+
     bool GetSurfacePoint(const FVector& Position, const ARICBuilding* Building, FVector& Point)
     {
         if (!IsValid(Building)) return false;
         TInlineComponentArray<UPrimitiveComponent*> Components(Building);
+        if (const auto* Mesh = GetVisualCapitolSurface(Building, Components))
+        {
+            const FTransform& Transform = Mesh->GetComponentTransform();
+            const FVector Local = Transform.InverseTransformPosition(Position);
+            const FBox Box = Mesh->CalcBounds(FTransform::Identity).GetBox();
+            Point = Transform.TransformPosition(Box.GetClosestPointTo(Local));
+            return true;
+        }
         float BestDistance = TNumericLimits<float>::Max();
         bool bFound = false;
         for (auto* Component : Components)
@@ -137,12 +157,17 @@ namespace EnemyCombatNavigation
         const float Radius = Capsule->GetScaledCapsuleRadius();
         const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
         const float Offset = FMath::Max(Radius + 4.f, Range - AcceptanceRadius - 12.f);
-        struct FApproachPoint { FVector Nav; FVector Center; };
-        TArray<FApproachPoint> Candidates;
+        const FVector Start = Enemy->GetActorLocation();
+        const ANavigationData* NavData = Nav->GetNavDataForProps(Enemy->GetNavAgentPropertiesRef(), Start);
+        if (!NavData) return false;
+        TArray<FNavLocation> Candidates;
+        TMap<NavNodeRef, bool> ReachablePolygons;
+        TSet<FVector> Seen;
         TInlineComponentArray<UPrimitiveComponent*> Components(Building);
+        const auto* VisualSurface = GetVisualCapitolSurface(Building, Components);
         for (const auto* Component : Components)
         {
-        if (!IsCombatCollision(Component)) continue;
+        if (Component != VisualSurface && !IsCombatCollision(Component)) continue;
         const FBox Bounds = Component->CalcBounds(FTransform::Identity).GetBox();
         const FVector Center = Bounds.GetCenter();
         const FVector Extent = Bounds.GetExtent();
@@ -171,8 +196,44 @@ namespace EnemyCombatNavigation
                 Transform.TransformVectorNoScale(Outward).GetSafeNormal2D() * Gap;
             Candidate.Z = Enemy->GetActorLocation().Z;
             FNavLocation Projected;
-            if (!Nav->ProjectPointToNavigation(Candidate, Projected, FVector(40.f, 40.f, HalfHeight + 80.f))) continue;
-            FVector Position = Projected.Location + FVector(0.f, 0.f, HalfHeight);
+            if (!Nav->ProjectPointToNavigation(Candidate, Projected, FVector(40.f, 40.f, HalfHeight + 80.f), NavData)) continue;
+            if (GroupAnchor && FVector::Dist2D(Projected.Location, *GroupAnchor) > GroupRadius) continue;
+            bool bOccupied = false;
+            for (const FVector& Other : Reserved)
+                bOccupied |= FVector::Dist2D(Projected.Location, Other) < Separation;
+            if (bOccupied) continue;
+
+            bool bAlreadySeen;
+            Seen.Add(Projected.Location, &bAlreadySeen);
+            if (!bAlreadySeen) Candidates.Add(Projected);
+        }
+        }
+        Candidates.Sort([Enemy](const FNavLocation& A, const FNavLocation& B)
+        {
+            return FVector::DistSquared2D(A.Location, Enemy->GetActorLocation()) <
+                FVector::DistSquared2D(B.Location, Enemy->GetActorLocation());
+        });
+        // The nearest surface in straight-line distance may require a long
+        // detour around the building. Compare complete path lengths so nearby
+        // companions do not choose opposite routes to nearly identical points.
+        double BestLength = TNumericLimits<double>::Max();
+        bool bFound = false;
+        for (const FNavLocation& Projected : Candidates)
+        {
+            const FVector& Candidate = Projected.Location;
+            if (FVector::Dist2D(Start, Candidate) >= BestLength) break;
+            // All slots on a disconnected polygon can be discarded together.
+            if (Projected.NodeRef != INVALID_NAVNODEREF)
+            {
+                if (!ReachablePolygons.Contains(Projected.NodeRef))
+                {
+                    FPathFindingQuery Query(Enemy, *NavData, Start, Candidate);
+                    Query.SetAllowPartialPaths(false);
+                    ReachablePolygons.Add(Projected.NodeRef, Nav->TestPathSync(Query));
+                }
+                if (!ReachablePolygons[Projected.NodeRef]) continue;
+            }
+            FVector Position = Candidate + FVector(0.f, 0.f, HalfHeight);
             // Recast's voxel height is not the floor height used by CharacterMovement.
             // Validate melee reach at the standing capsule's actual height, not
             // several centimetres above it (important around doors and sloped roofs).
@@ -182,41 +243,12 @@ namespace EnemyCombatNavigation
             Position.Z += (UCharacterMovementComponent::MIN_FLOOR_DIST +
                 UCharacterMovementComponent::MAX_FLOOR_DIST) * 0.5f - Floor.GetDistanceToFloor();
             if (!CanAttackFrom(Enemy, Position, Building, Range - AcceptanceRadius - 2.f)) continue;
-            if (GroupAnchor && FVector::Dist2D(Projected.Location, *GroupAnchor) > GroupRadius) continue;
-            bool bOccupied = false;
-            for (const FVector& Other : Reserved)
-                bOccupied |= FVector::Dist2D(Projected.Location, Other) < Separation;
-            if (bOccupied) continue;
-
             FCollisionQueryParams Params(SCENE_QUERY_STAT(EnemyAttackPosition), false, Enemy);
             FCollisionObjectQueryParams Objects;
             Objects.AddObjectTypesToQuery(ECC_WorldStatic);
             Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
             if (Enemy->GetWorld()->OverlapAnyTestByObjectType(Position + FVector(0.f, 0.f, 2.f),
                 FQuat::Identity, Objects, FCollisionShape::MakeCapsule(Radius, HalfHeight - 2.f), Params)) continue;
-            Candidates.Add(FApproachPoint{Projected.Location, Position});
-        }
-        }
-        Candidates.Sort([Enemy](const FApproachPoint& A, const FApproachPoint& B)
-        {
-            return FVector::DistSquared2D(A.Nav, Enemy->GetActorLocation()) <
-                FVector::DistSquared2D(B.Nav, Enemy->GetActorLocation());
-        });
-        // The nearest surface in straight-line distance may require a long
-        // detour around the building. Compare complete path lengths so nearby
-        // companions do not choose opposite routes to nearly identical points.
-        double BestLength = TNumericLimits<double>::Max();
-        bool bFound = false;
-        for (const FApproachPoint& Point : Candidates)
-        {
-            const FVector& Candidate = Point.Nav;
-            if (FVector::Dist2D(Enemy->GetActorLocation(), Candidate) >= BestLength) break;
-            auto* Path = Nav->FindPathToLocationSynchronously(Enemy->GetWorld(),
-                Enemy->GetActorLocation(), Candidate, Enemy);
-            if (!IsValid(Path) || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.IsEmpty() ||
-                FVector::Dist2D(Path->PathPoints[0], Enemy->GetActorLocation()) > AcceptanceRadius ||
-                FVector::Dist2D(Path->PathPoints.Last(), Candidate) > AcceptanceRadius) continue;
-            const FVector& Position = Point.Center;
             // Path following may stop anywhere in its acceptance circle. Door
             // openings make a ray-based surface query discontinuous, so validate
             // that circle rather than treating the exact goal as sufficient.
@@ -230,6 +262,11 @@ namespace EnemyCombatNavigation
                 { bStableReach = false; break; }
             }
             if (!bStableReach) continue;
+            auto* Path = Nav->FindPathToLocationSynchronously(Enemy->GetWorld(),
+                Enemy->GetActorLocation(), Candidate, Enemy);
+            if (!IsValid(Path) || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.IsEmpty() ||
+                FVector::Dist2D(Path->PathPoints[0], Enemy->GetActorLocation()) > AcceptanceRadius ||
+                FVector::Dist2D(Path->PathPoints.Last(), Candidate) > AcceptanceRadius) continue;
             const double Length = Path->GetPathLength();
             if (Length < BestLength)
             {

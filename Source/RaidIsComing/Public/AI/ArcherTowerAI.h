@@ -8,7 +8,6 @@
 
 class AProjectileArcher;
 class USceneComponent;
-class ADayNightManager;
 
 UCLASS()
 class RAIDISCOMING_API AArcherTowerAI : public APlayerAI
@@ -34,7 +33,7 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Archer|Projectile")
     void SetProjectileSpawnPoint(USceneComponent* NewSpawnPoint);
 
-    // Actor whose visible geometry is checked for lighting.
+    // Retained for existing Blueprint callers.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Lighting")
     TObjectPtr<AActor> IlluminationActor = nullptr;
 
@@ -53,11 +52,6 @@ private:
     FTimerHandle TargetCheckTimer;
 
     float NextShotTime = 0.0f;
-
-    UPROPERTY(Transient)
-    TObjectPtr<ADayNightManager> DayNightManager = nullptr;
-
-    bool CanFireUnderLighting() const;
 
     void UpdateTower();
 };
