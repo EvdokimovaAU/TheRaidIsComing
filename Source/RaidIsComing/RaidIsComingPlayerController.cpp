@@ -3,6 +3,10 @@
 #include "RaidIsComingPlayerController.h"
 #include "AI/WaveManager.h"
 #include "Lighting/DayNightManager.h"
+#include "Lighting/Searchlight.h"
+#include "Lighting/SearchlightZone.h"
+#include "Lighting/SearchlightCameraOffset.h"
+#include "Camera/PlayerCameraManager.h"
 #include "RICLevelTravel.h"
 
 #include "Construction/RICBuilding.h"
@@ -141,7 +145,7 @@ void ARaidIsComingPlayerController::ResumeFromPause()
     if (SetPause(false))
     {
         RemovePauseMenu();
-        SetGameplayInputMode(BuildMenuWidget || StartAttackButton.IsValid());
+        SetGameplayInputMode(LightBuildMenu.IsValid() || BuildMenuWidget || StartAttackButton.IsValid());
     }
 }
 
@@ -305,6 +309,8 @@ bool ARaidIsComingPlayerController::InputKey(const FInputKeyEventArgs& Params)
         }
         return true;
     }
+    if (Params.Event == IE_Pressed && IsLocalPlayerController() && !IsPaused() && HandleLightKey(Params.Key))
+        return true;
     return Super::InputKey(Params);
 }
 
@@ -449,6 +455,13 @@ void ARaidIsComingPlayerController::OnMouseInputStarted()
     {
         return;
     }
+    if (HandleLightClick()) return;
+    if (LightBuildMenu.IsValid())
+    {
+        CloseLightMenu();
+        bSuppressDestinationUntilRelease = true;
+        return;
+    }
     if (ConstructionComponent)
     {
         AActor* Target = ConstructionComponent->GetConstructionTargetUnderCursor(
@@ -515,6 +528,7 @@ void ARaidIsComingPlayerController::CancelBuildingPreview()
     {
         return;
     }
+    CloseLightMenu();
     if (BuildMenuWidget)
     {
         CloseBuildMenu();
@@ -750,7 +764,7 @@ void ARaidIsComingPlayerController::HandleStartAttackClicked()
 void ARaidIsComingPlayerController::HandleWaveStarted(int32)
 {
     ClearStartAttackButton();
-    if (!BuildMenuWidget)
+    if (!BuildMenuWidget && !LightBuildMenu.IsValid())
     {
         SetGameplayInputMode(false);
     }
@@ -890,7 +904,124 @@ void ARaidIsComingPlayerController::EndPlay(const EEndPlayReason::Type EndPlayRe
         Viewport->OnWidgetAdded.RemoveAll(this);
     }
     ClearStartAttackButton();
+    CloseLightMenu();
     CloseBuildMenu();
     RemovePauseMenu();
     Super::EndPlay(EndPlayReason);
+}
+
+bool ARaidIsComingPlayerController::HandleLightClick()
+{
+    FHitResult Hit;
+    if (!GetHitResultUnderCursor(ECC_Visibility, false, Hit)) return false;
+    ASearchlightZone* Zone = Cast<ASearchlightZone>(Hit.GetActor());
+    auto* Light = Cast<ASearchlight>(Hit.GetActor());
+    const auto* Building = Cast<ARICBuilding>(Hit.GetActor());
+    if (!Zone && (Light || (Building && Building->BuildingType == ERICBuildingType::Capitol)))
+    {
+        for (TActorIterator<ASearchlightZone> It(GetWorld()); It; ++It)
+        {
+            if ((Light && It->Light == Light) || (!Light && It->Number == 1))
+            {
+                Zone = *It;
+                break;
+            }
+        }
+    }
+    if (!Zone) return false;
+    CancelBuildingPreview();
+    bSuppressDestinationUntilRelease = true;
+    if (IsValid(Zone->Light)) SelectLight(Zone);
+    else OpenLightMenu(Zone);
+    return true;
+}
+
+void ARaidIsComingPlayerController::OpenLightMenu(ASearchlightZone* Zone)
+{
+    auto* Viewport = GetWorld()->GetGameViewport();
+    if (!Viewport) return;
+    PreviewLightZone = Zone;
+    Zone->SetHighlight(false, true);
+    LightBuildMenu = SNew(SBox)
+        .Visibility(EVisibility::SelfHitTestInvisible)
+        .HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(FMargin(0,0,0,60))
+        [
+            SNew(SButton).IsFocusable(false).ContentPadding(FMargin(16, 8))
+            .Text(FText::Format(NSLOCTEXT("Searchlight","Build","Построить прожектор №{0}"), FText::AsNumber(Zone->Number)))
+            .OnClicked(FOnClicked::CreateWeakLambda(this, [this]()
+            {
+                auto* Site = PreviewLightZone.Get();
+                if (Site && Site->Build()) SelectLight(Site);
+                else
+                {
+                    CloseLightMenu();
+                    HandlePlacementRejected(NSLOCTEXT("Searchlight","InvalidSite","Проверьте номер зоны и класс прожектора."));
+                }
+                return FReply::Handled();
+            }))
+        ];
+    Viewport->AddViewportWidgetContent(LightBuildMenu.ToSharedRef(), 10);
+    SetGameplayInputMode(true);
+}
+
+void ARaidIsComingPlayerController::CloseLightMenu()
+{
+    if (!LightBuildMenu.IsValid()) return;
+    if (auto* Site = PreviewLightZone.Get()) Site->SetHighlight(false, false);
+    PreviewLightZone.Reset();
+    if (auto* Viewport = GetWorld()->GetGameViewport())
+        Viewport->RemoveViewportWidgetContent(LightBuildMenu.ToSharedRef());
+    LightBuildMenu.Reset();
+    SetGameplayInputMode(BuildMenuWidget || StartAttackButton.IsValid());
+}
+
+void ARaidIsComingPlayerController::SelectLight(ASearchlightZone* Zone)
+{
+    if (!IsValid(Zone) || !IsValid(Zone->Light)) return;
+    CancelBuildingPreview();
+    ActiveLightNumber = Zone->Number;
+    for (TActorIterator<ASearchlightZone> It(GetWorld()); It; ++It)
+    {
+        const bool bActive = *It == Zone;
+        It->SetHighlight(bActive, false);
+        if (IsValid(It->Light)) It->Light->SetPlayerControl(bActive);
+    }
+    if (!LightCameraOffset.IsValid() && PlayerCameraManager)
+        LightCameraOffset = Cast<USearchlightCameraOffset>(
+            PlayerCameraManager->AddNewCameraModifier(USearchlightCameraOffset::StaticClass()));
+    if (LightCameraOffset.IsValid()) LightCameraOffset->CenterOn(Zone->GetActorLocation());
+}
+
+bool ARaidIsComingPlayerController::HandleLightKey(const FKey& Key)
+{
+    static const TArray<FKey> Digits = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four,
+        EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine };
+    const int32 Digit = Digits.IndexOfByKey(Key);
+    const bool bForward = Key == EKeys::Right;
+    if (Digit == INDEX_NONE && !bForward && Key != EKeys::Left) return false;
+
+    TArray<ASearchlightZone*> Built;
+    for (TActorIterator<ASearchlightZone> It(GetWorld()); It; ++It)
+        if (IsValid(It->Light)) Built.Add(*It);
+    if (Built.IsEmpty()) return false;
+    Built.Sort([](const ASearchlightZone& A, const ASearchlightZone& B){ return A.Number < B.Number; });
+    if (Digit != INDEX_NONE)
+    {
+        for (auto* Site : Built)
+            if (Site->Number == Digit + 1) { SelectLight(Site); break; }
+        return true;
+    }
+    if (bForward)
+    {
+        for (auto* Site : Built)
+            if (Site->Number > ActiveLightNumber) { SelectLight(Site); return true; }
+        SelectLight(Built[0]);
+    }
+    else
+    {
+        for (int32 I = Built.Num()-1; I >= 0; --I)
+            if (Built[I]->Number < ActiveLightNumber) { SelectLight(Built[I]); return true; }
+        SelectLight(Built.Last());
+    }
+    return true;
 }

@@ -7,6 +7,8 @@
 #include "GameFramework/PlayerController.h"
 #include "RaidIsComingPlayerController.generated.h"
 class URICBuildMenuWidget;
+class ASearchlightZone;
+class USearchlightCameraOffset;
 class URICMoneyComponent;
 class AWaveManager;
 class URICStartAttackButton;
@@ -96,6 +98,16 @@ protected:
     TSubclassOf<URICBuildMenuWidget> BuildMenuWidgetClass;
 
 private:
+    TWeakObjectPtr<ASearchlightZone> PreviewLightZone;
+    TWeakObjectPtr<USearchlightCameraOffset> LightCameraOffset;
+    TSharedPtr<class SWidget> LightBuildMenu;
+    int32 ActiveLightNumber = 1;
+    bool HandleLightClick();
+    bool HandleLightKey(const FKey& Key);
+    void SelectLight(ASearchlightZone* Zone);
+    void OpenLightMenu(ASearchlightZone* Zone);
+    void CloseLightMenu();
+
     bool bIntroTrainingShown = false;
     UPROPERTY(Transient)
     TObjectPtr<class UUserWidget> IntroTraining;
