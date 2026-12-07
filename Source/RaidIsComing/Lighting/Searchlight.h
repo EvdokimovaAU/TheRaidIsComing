@@ -17,6 +17,16 @@ class RAIDISCOMING_API ASearchlight : public AActor
 
 public:
     ASearchlight();
+
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Searchlight")
+    int32 ZoneNumber = 1;
+
+    void SetPlayerControl(bool bSelected)
+    {
+        bPlayerControlled = bSelected;
+        bHasAimLocation = false;
+    }
+    FVector GetBeamOrigin() const;
     virtual void Tick(float DeltaSeconds) override;
     virtual void OnConstruction(const FTransform& Transform) override;
 
@@ -92,6 +102,7 @@ protected:
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+    bool bPlayerControlled = true;
     float CapitolMinPitch = -45.f;
     bool bHasAimLocation = false;
     FVector AimLocation = FVector::ZeroVector;
@@ -105,6 +116,6 @@ private:
     void HandleNightStateChanged(bool bNight);
 
     void ApplySettings();
-    void PositionCapitolBeam();
+    void PositionCapitolBeam(FVector& Base, float& BaseRadius);
     void RefreshActivation();
 };

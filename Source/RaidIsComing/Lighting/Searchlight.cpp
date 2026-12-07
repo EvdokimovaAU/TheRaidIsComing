@@ -1,6 +1,7 @@
 #include "Searchlight.h"
 
 #include "DayNightManager.h"
+#include "SearchlightZone.h"
 #include "AI/EnemyAI.h"
 #include "Engine/OverlapResult.h"
 #include "InputCoreTypes.h"
@@ -192,12 +193,33 @@ void ASearchlight::OnConstruction(const FTransform& Transform)
 void ASearchlight::BeginPlay()
 {
     Super::BeginPlay();
+    FVector Base = GetActorLocation();
+    float BaseRadius = 130.f;
     if (bUseCapitolSearchlight)
     {
-        PositionCapitolBeam();
+        PositionCapitolBeam(Base, BaseRadius);
         SpotLight->SetCastShadows(false);
     }
     ApplySettings();
+    bPlayerControlled = ZoneNumber == 1;
+    if (!IsValid(DayNightManager))
+    {
+        TActorIterator<ADayNightManager> It(GetWorld());
+        if (It) DayNightManager = *It;
+    }
+    if (ZoneNumber == 1)
+    {
+        const FTransform MarkerTransform(FRotator::ZeroRotator, Base);
+        auto* Marker = GetWorld()->SpawnActorDeferred<ASearchlightZone>(ASearchlightZone::StaticClass(),
+            MarkerTransform, this, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+        if (Marker)
+        {
+            Marker->BaseRadius = BaseRadius;
+            Marker->Number = 1;
+            Marker->Light = this;
+            Marker->FinishSpawning(MarkerTransform);
+        }
+    }
 
     if (IsValid(DayNightManager))
     {
@@ -274,13 +296,15 @@ void ASearchlight::ApplySettings()
     SpotLight->SetAttenuationRadius(FMath::Max(1.0f, bUseCapitolSearchlight ? CapitolBeamRange : MaxRange));
 }
 
-void ASearchlight::PositionCapitolBeam()
+void ASearchlight::PositionCapitolBeam(FVector& Base, float& BaseRadius)
 {
     for (TActorIterator<ARICBuilding> Building(GetWorld()); Building; ++Building)
     {
         if (Building->BuildingType == ERICBuildingType::Capitol && Building->BuildingMesh)
         {
             const FBoxSphereBounds Bounds = Building->BuildingMesh->Bounds;
+            Base = Bounds.Origin - FVector(0, 0, Bounds.BoxExtent.Z);
+            BaseRadius = FMath::Max(130.f, float(Bounds.BoxExtent.Size2D()) * 1.25f);
             constexpr double RoofClearance = 320.0;
             SpotLight->SetWorldLocation(Bounds.Origin + FVector(0, 0, Bounds.BoxExtent.Z + RoofClearance));
             CapitolMinPitch = -FMath::RadiansToDegrees(FMath::Atan2(
@@ -292,6 +316,11 @@ void ASearchlight::PositionCapitolBeam()
         }
     }
 }
+FVector ASearchlight::GetBeamOrigin() const
+{
+    return SpotLight->GetComponentLocation();
+}
+
 bool ASearchlight::IsLightActive() const
 {
     return IsValid(DayNightManager)
@@ -360,6 +389,7 @@ void ASearchlight::RevealEnemiesInBeam()
 void ASearchlight::UpdateBeamRotation(float DeltaSeconds)
 {
     // Shift changes the aim without changing the light state.
+    if (!bPlayerControlled) return;
     if (bFollowMouseCursor)
     {
         UpdateAimFromCursor();

@@ -1,0 +1,169 @@
+#include "SearchlightZone.h"
+#include "Searchlight.h"
+#include "Construction/RICBuildZone.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/TextRenderComponent.h"
+#include "Components/SpotLightComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
+
+namespace
+{
+    constexpr float LampHeight = 400.f;
+}
+
+ASearchlightZone::ASearchlightZone()
+{
+    SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
+    Pad = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Pad"));
+    Pad->SetupAttachment(GetRootComponent());
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Disc(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+    Pad->SetStaticMesh(Disc.Object);
+    Pad->SetRelativeScale3D(FVector(2.6, 2.6, .08));
+    Pad->SetRelativeLocation(FVector(0, 0, 6));
+    Pad->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    Pad->SetCollisionResponseToAllChannels(ECR_Ignore);
+    Pad->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+    Pad->SetCanEverAffectNavigation(false);
+
+    Ring = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("RangeOutline"));
+    Ring->SetupAttachment(GetRootComponent());
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
+    Ring->SetStaticMesh(Cube.Object);
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Surface(
+        TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+    if (Surface.Succeeded())
+    {
+        Pad->SetMaterial(0, Surface.Object);
+        Ring->SetMaterial(0, Surface.Object);
+    }
+    Ring->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Ring->SetCanEverAffectNavigation(false);
+    Ring->SetCastShadow(false);
+    Ring->SetVisibility(false);
+
+    Label = CreateDefaultSubobject<UTextRenderComponent>(TEXT("Number"));
+    Label->SetupAttachment(GetRootComponent());
+    Label->SetRelativeLocation(FVector(70, 0, 14));
+    Label->SetRelativeRotation(FRotator(90, 0, 0));
+    Label->SetHorizontalAlignment(EHTA_Center);
+    Label->SetVerticalAlignment(EVRTA_TextCenter);
+    Label->SetWorldSize(60.f);
+    Label->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    LightClass = ASearchlight::StaticClass();
+}
+
+void ASearchlightZone::OnConstruction(const FTransform& Transform)
+{
+    Super::OnConstruction(Transform);
+    Label->SetText(FText::AsNumber(Number));
+    PrepareMaterials();
+    RebuildOutline();
+    SetHighlight(Number == 1, false);
+}
+
+void ASearchlightZone::RebuildOutline()
+{
+    Ring->ClearInstances();
+    const double Radius = FMath::Sqrt(FMath::Max(0., double(BeamRange)*BeamRange - double(LampHeight)*LampHeight));
+    constexpr int32 Segments = 96;
+    for (int32 I = 0; I < Segments; ++I)
+    {
+        const double A = 2. * PI * I / Segments;
+        const double B = 2. * PI * (I+1) / Segments;
+        const FVector Start(Radius*FMath::Cos(A), Radius*FMath::Sin(A), 10.);
+        const FVector End(Radius*FMath::Cos(B), Radius*FMath::Sin(B), 10.);
+        Ring->AddInstance(FTransform((End-Start).Rotation(), (Start+End)*.5,
+            FVector((End-Start).Size()/100., .30, .08)));
+    }
+}
+
+void ASearchlightZone::BeginPlay()
+{
+    Super::BeginPlay();
+    if (Ring->GetInstanceCount() == 0) RebuildOutline();
+    PrepareMaterials();
+    SetHighlight(Number == 1, false);
+}
+
+void ASearchlightZone::PrepareMaterials()
+{
+    if (IsValid(PadMaterial) && Pad->GetMaterial(0) == PadMaterial) return;
+    PadMaterial = Pad->CreateDynamicMaterialInstance(0);
+    if (auto* Outline = Ring->CreateDynamicMaterialInstance(0))
+    {
+        Outline->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.05, 2, 4));
+    }
+}
+
+void ASearchlightZone::SetHighlight(bool bSelected, bool bPreview)
+{
+    const bool bBuilt = IsValid(Light);
+    if (bSelected && bBuilt && !SelectionMaterial)
+    {
+        UMaterialInterface* MeshMaterial = nullptr;
+        for (TActorIterator<ARICBuildZone> It(GetWorld()); It; ++It)
+        {
+            if (It->HighlightMaterial)
+            {
+                SelectionMaterial = It->HighlightMaterial;
+                break;
+            }
+            if (!MeshMaterial && It->HighlightMesh)
+                MeshMaterial = It->HighlightMesh->GetMaterial(0);
+        }
+        if (!SelectionMaterial) SelectionMaterial = MeshMaterial;
+        if (!SelectionMaterial)
+            UE_LOG(LogTemp, Warning, TEXT("No RICBuildZone highlight material on %s"), *GetName());
+    }
+    if (bBuilt)
+    {
+        // Keep the pad pickable even when its visual highlight is hidden.
+        Pad->SetVisibility(bSelected && SelectionMaterial != nullptr);
+        if (bSelected && SelectionMaterial) Pad->SetMaterial(0, SelectionMaterial);
+        Pad->SetRelativeScale3D(FVector(BaseRadius / 50.f, BaseRadius / 50.f, .01));
+        Pad->SetRelativeLocation(FVector(0, 0, 2));
+        Pad->SetCastShadow(false);
+    }
+    else if (PadMaterial)
+        PadMaterial->SetVectorParameterValue(TEXT("Color"), bPreview
+            ? FLinearColor(.05, 2, 4) : FLinearColor(.28, .32, .36));
+    Ring->SetVisibility(bPreview);
+}
+
+bool ASearchlightZone::Build()
+{
+    if (Number < 2 || IsValid(Light) || !LightClass) return false;
+    for (TActorIterator<ASearchlightZone> It(GetWorld()); It; ++It)
+        if (*It != this && It->Number == Number) return false;
+
+    const FTransform Placement(GetActorRotation(), GetActorLocation());
+    auto* NewLight = GetWorld()->SpawnActorDeferred<ASearchlight>(LightClass, Placement, this,
+        nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+    if (!NewLight) return false;
+    NewLight->ZoneNumber = Number;
+    NewLight->bUseCapitolSearchlight = false;
+    NewLight->bRotateOnlyHorizontally = false;
+    NewLight->MaxRange = BeamRange;
+    NewLight->FinishSpawning(Placement);
+    if (!IsValid(NewLight)) return false;
+    NewLight->SpotLight->SetWorldLocation(GetActorLocation() + FVector(0, 0, LampHeight));
+    if (!NewLight->TowerMesh->GetStaticMesh())
+    {
+        NewLight->TowerMesh->SetStaticMesh(Pad->GetStaticMesh());
+        NewLight->TowerMesh->SetRelativeScale3D(FVector(.55, .55, LampHeight / 100.f));
+        NewLight->TowerMesh->SetRelativeLocation(FVector(0, 0, LampHeight * .5f));
+        NewLight->TowerMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        NewLight->TowerMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+        NewLight->TowerMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+        NewLight->TowerMesh->SetCanEverAffectNavigation(false);
+    }
+    const FBoxSphereBounds Bounds = NewLight->TowerMesh->Bounds;
+    BaseRadius = FMath::Max(BaseRadius, float(Bounds.BoxExtent.Size2D()) * 1.25f);
+    Light = NewLight;
+    return true;
+}

@@ -1,0 +1,53 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "SearchlightZone.generated.h"
+
+class ASearchlight;
+class UStaticMeshComponent;
+class UInstancedStaticMeshComponent;
+class UTextRenderComponent;
+class UMaterialInstanceDynamic;
+
+UCLASS()
+class RAIDISCOMING_API ASearchlightZone : public AActor
+{
+    GENERATED_BODY()
+public:
+    ASearchlightZone();
+    virtual void OnConstruction(const FTransform& Transform) override;
+
+    UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Searchlight", meta=(ClampMin="2"))
+    int32 Number = 2;
+
+    UPROPERTY(EditAnywhere, Category="Searchlight", meta=(ClampMin="401", Units="cm"))
+    float BeamRange = 3000.f;
+
+    UPROPERTY(EditAnywhere, Category="Searchlight")
+    TSubclassOf<ASearchlight> LightClass;
+
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Searchlight")
+    TObjectPtr<ASearchlight> Light;
+
+    float BaseRadius = 130.f;
+    void SetHighlight(bool bSelected, bool bPreview);
+    bool Build();
+
+protected:
+    virtual void BeginPlay() override;
+
+private:
+    UPROPERTY(Transient)
+    TObjectPtr<class UMaterialInterface> SelectionMaterial;
+    void PrepareMaterials();
+    void RebuildOutline();
+    UPROPERTY(VisibleAnywhere, Category="Searchlight|Components")
+    TObjectPtr<UStaticMeshComponent> Pad;
+    UPROPERTY(VisibleAnywhere, Category="Searchlight|Components")
+    TObjectPtr<UInstancedStaticMeshComponent> Ring;
+    UPROPERTY(VisibleAnywhere, Category="Searchlight|Components")
+    TObjectPtr<UTextRenderComponent> Label;
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> PadMaterial;
+};
