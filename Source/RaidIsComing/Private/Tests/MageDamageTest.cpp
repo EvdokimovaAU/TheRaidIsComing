@@ -33,17 +33,24 @@ bool FRICMageDamageTest::RunTest(const FString& Parameters)
     Barrier->AttachToMage(Mage);
     Barrier->ActivateBarrier(Mage->BarrierHP, 0.f);
 
-    auto FireAtMage = [&]()
+    auto FireAtMage = [&](float Radius = 0.f)
     {
         const FVector SpawnLocation = Mage->GetActorLocation() + FVector(20.f, 0.f, 0.f);
         auto* Projectile = World->SpawnActor<AMageProjectile>(SpawnLocation, FRotator::ZeroRotator);
         if (!TestNotNull(TEXT("Projectile"), Projectile)) return;
         Projectile->HitRadius = 40.f;
-        Projectile->InitializeProjectile(Mage, 30.f, 0.f);
+        Projectile->InitializeProjectile(Mage, 30.f, Radius);
         Projectile->Tick(0.f);
     };
 
-    FireAtMage();
+    const FVector Origin = Mage->GetActorLocation();
+    auto* Nearby = World->SpawnActor<AEnemyMageAI>(Origin + FVector(120, 0, 0), FRotator::ZeroRotator);
+    auto* Outside = World->SpawnActor<AEnemyMageAI>(Origin + FVector(320, 0, 0), FRotator::ZeroRotator);
+    if (!TestNotNull(TEXT("Nearby enemy"), Nearby) || !TestNotNull(TEXT("Outside enemy"), Outside)) return false;
+    const float NearbyHP = Nearby->CurrentHP;
+    const float OutsideHP = Outside->CurrentHP;
+    FireAtMage(280.f);
+    TestEqual(TEXT("Second enemy shares barrier protection"), Nearby->CurrentHP, NearbyHP);
     TestEqual(TEXT("First shot damages barrier with level multiplier"), Barrier->CurrentBarrierHP, 9.f);
     TestEqual(TEXT("Barrier protects mage"), Mage->CurrentHP, 160.f);
     FireAtMage();
@@ -52,6 +59,11 @@ bool FRICMageDamageTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Breaking shot is absorbed"), Mage->CurrentHP, 160.f);
     FireAtMage();
     TestEqual(TEXT("Next shot damages mage with zero splash radius"), Mage->CurrentHP, 130.f);
+    TestEqual(TEXT("Zero radius excludes nearby enemy"), Nearby->CurrentHP, NearbyHP);
+    Nearby->SetActorEnableCollision(false);
+    FireAtMage(280.f);
+    TestEqual(TEXT("Nearby enemy without query collision hit once"), Nearby->CurrentHP, NearbyHP - 30.f);
+    TestEqual(TEXT("Overlapping capsule with center outside splash is excluded"), Outside->CurrentHP, OutsideHP);
     Mage->ReceiveDamage(Mage->CurrentHP);
     TestTrue(TEXT("Lethal damage completes mage death handling"), Mage->bIsDead);
     return true;

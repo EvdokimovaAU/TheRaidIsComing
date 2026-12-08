@@ -687,7 +687,7 @@ ARICBuilding* AEnemyMageAI::FindCombatTarget() const
     if (IsValid(CapitolBuilding) &&
         CapitolBuilding->IsAlive())
     {
-        if (GetMageBuildingSurfaceDistance(this, CapitolBuilding) <= AttackRange)
+        if (EnemyCombatNavigation::CanAttack(this, CapitolBuilding, AttackRange))
         {
             return CapitolBuilding;
         }
@@ -709,7 +709,7 @@ ARICBuilding* AEnemyMageAI::FindCombatTarget() const
 
         const float Distance = GetMageBuildingSurfaceDistance(this, Building);
 
-        if (Distance <= WallAttackDistance &&
+        if (EnemyCombatNavigation::CanAttack(this, Building, WallAttackDistance) &&
             Distance < ClosestDistance)
         {
             ClosestDistance = Distance;
@@ -1053,7 +1053,11 @@ void AEnemyMageAI::UpdateObstacleAction()
         Slot.bArrived = bPositionReady;
         bReady &= bArrived;
         if (ObstaclePhase == EObstaclePhase::Attacking) continue;
-        if (bPositionReady) continue;
+        if (bPositionReady)
+        {
+            if (!bInside && Now - LastGroupProgressTime > 6.f) bNeedReplan = true;
+            continue;
+        }
         auto* AI = Cast<AAIController>(Member->GetController());
         if (!AI) { bNeedReplan = true; continue; }
         // Judge progress for the whole group: an ally yielding to the mage
@@ -1137,7 +1141,9 @@ void AEnemyMageAI::UpdateCombat()
         bBarrierRemovalForCombat = true;
         if (HasActiveBarrier() && !BeginBarrierRemoval()) return;
         RestoreAllEscortSpeeds();
-        GetCharacterMovement()->MaxWalkSpeed = NormalMovementSpeed;
+        auto* Movement = GetCharacterMovement();
+        Movement->MaxWalkSpeed = FMath::FInterpConstantTo(Movement->MaxWalkSpeed, NormalMovementSpeed,
+            FMath::Max(0.05f, FollowUpdateInterval), MageAcceleration);
         auto* Building = Cast<ARICBuilding>(Capitol.Get());
         if (EnemyCombatNavigation::CanAttack(this, Building, AttackRange)) StartCombat(Building);
         else
@@ -1524,7 +1530,7 @@ void AEnemyMageAI::UpdateMovement()
 
     // The mage should not push into the Capitol mesh while waiting for
     // the leader to initiate combat.
-    if (GetMageBuildingSurfaceDistance(this, Capitol.Get()) <= AttackRange)
+    if (EnemyCombatNavigation::CanAttack(this, Cast<ARICBuilding>(Capitol.Get()), AttackRange))
     {
         StopMovement();
         ResetMovementRequest();

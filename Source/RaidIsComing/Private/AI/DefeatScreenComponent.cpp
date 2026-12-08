@@ -41,7 +41,8 @@ void UDefeatScreenComponent::ShowDefeat()
 
     Widget->AddToViewport(100);
 
-    if (UButton* RetryButton = Cast<UButton>(Widget->GetWidgetFromName(TEXT("Reset"))))
+    UButton* RetryButton = Cast<UButton>(Widget->GetWidgetFromName(TEXT("Reset")));
+    if (RetryButton)
     {
         // WBP_Defeat already binds this button to its own level travel.
         RetryButton->OnClicked.RemoveAll(Widget);
@@ -51,7 +52,7 @@ void UDefeatScreenComponent::ShowDefeat()
     PC->bShowMouseCursor = true;
 
     FInputModeUIOnly InputMode;
-    InputMode.SetWidgetToFocus(Widget->TakeWidget());
+    if (RetryButton) InputMode.SetWidgetToFocus(RetryButton->TakeWidget());
     PC->SetInputMode(InputMode);
 
     UGameplayStatics::SetGamePaused(GetWorld(), true);

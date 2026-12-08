@@ -76,9 +76,8 @@ private:
         AActor* Actor
     ) const;
 
-    float GetDistanceToBuilding(
-        const ARICBuilding* Building
-    ) const;
+    bool ApproachFireTarget(ARICBuilding* Building);
+    float NextFireApproachTime = 0.f;
 
     void StartIgnition(ARICBuilding* Building);
     void CompleteIgnition();

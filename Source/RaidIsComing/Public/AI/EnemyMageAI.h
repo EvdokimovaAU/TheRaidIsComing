@@ -193,12 +193,13 @@ private:
     void CancelRecruitMeeting(const TCHAR* Reason);
     FVector PointOnEscortRoute(float Progress) const;
     float ProjectOntoEscortRoute(const FVector& Position, float MinProgress, float MaxProgress) const;
-    void IssueEscortMove(AEnemyAI* Member, const FVector& Goal, float Speed);
+    bool IssueEscortMove(AEnemyAI* Member, const FVector& Goal, float Speed, bool bValidateUnchangedGoal = false);
     struct FMarchMove
     {
         FVector Goal = FVector::ZeroVector;
         float Progress = 0.f;
         bool bIssued = false;
+        int32 ConsecutiveMoveRejections = 0;
     };
     TMap<TWeakObjectPtr<AEnemyAI>, FMarchMove> MarchMoves;
     TArray<FVector> EscortRoute;

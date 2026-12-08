@@ -53,13 +53,16 @@ TArray<AEnemyAI*> APlayerAI::FindEnemiesInRadius()
         QueryParams
     );
 
+    TSet<AEnemyAI*, DefaultKeyFuncs<AEnemyAI*>, TInlineSetAllocator<16>> Seen;
     for (const FOverlapResult& Result : Results)
     {
         AEnemyAI* Enemy = Cast<AEnemyAI>(Result.GetActor());
 
         if (IsValid(Enemy) && Enemy->IsAlive())
         {
-            Enemies.AddUnique(Enemy);
+            bool bAlreadySeen;
+            Seen.Add(Enemy, &bAlreadySeen);
+            if (!bAlreadySeen) Enemies.Add(Enemy);
         }
     }
 

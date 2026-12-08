@@ -1,5 +1,6 @@
 
 #include "AI/EnemyTorchbearerAI.h"
+#include "EnemyCombatNavigation.h"
 #include "AI/BurningComponent.h"
 #include "AIController.h"
 #include "Navigation/PathFollowingComponent.h"
@@ -108,51 +109,26 @@ AEnemyTorchbearerAI::GetBurningComponent(
         : nullptr;
 }
 
-// DISTANCE TO BUILDING BOUNDS
-
-float AEnemyTorchbearerAI::GetDistanceToBuilding(
-    const ARICBuilding* Building) const
+bool AEnemyTorchbearerAI::ApproachFireTarget(ARICBuilding* Building)
 {
-    if (!IsValid(Building))
+    if (EnemyCombatNavigation::CanAttack(this, Building, FireRange)) return true;
+
+    auto* AI = Cast<AAIController>(GetController());
+    const float Now = GetWorld()->GetTimeSeconds();
+    if (!AI || Now < NextFireApproachTime) return false;
+    NextFireApproachTime = Now + 1.f;
+    FVector Destination;
+    if (EnemyCombatNavigation::FindApproach(this, Building, FireRange, Destination))
     {
-        return TNumericLimits<float>::Max();
+        AI->MoveToLocation(Destination, EnemyCombatNavigation::AcceptanceRadius,
+            false, true, false, false, nullptr, false);
     }
-
-    const FVector MyLocation = GetActorLocation();
-
-    FBox Bounds = Building->GetComponentsBoundingBox();
-    if (Building->BuildingType == ERICBuildingType::Capitol && IsValid(Building->BuildingMesh) &&
-        !Building->BuildingMesh->IsQueryCollisionEnabled() && Building->BuildingMesh->GetStaticMesh())
+    else
     {
-        Bounds = Building->BuildingMesh->Bounds.GetBox();
+        FireTarget.Reset();
+        ResumeMovement();
     }
-
-    if (!Bounds.IsValid)
-    {
-        return FVector::Dist2D(
-            MyLocation,
-            Building->GetActorLocation()
-        );
-    }
-
-    const FVector ClosestPoint(
-        FMath::Clamp(
-            MyLocation.X,
-            Bounds.Min.X,
-            Bounds.Max.X
-        ),
-        FMath::Clamp(
-            MyLocation.Y,
-            Bounds.Min.Y,
-            Bounds.Max.Y
-        ),
-        MyLocation.Z
-    );
-
-    return FVector::Dist2D(
-        MyLocation,
-        ClosestPoint
-    );
+    return false;
 }
 
 // FIND WALL AHEAD
@@ -280,6 +256,9 @@ void AEnemyTorchbearerAI::UpdateBehavior()
             return;
         }
 
+        if (!ApproachFireTarget(Building)) return;
+        StopMovement();
+
         // Wait until the current fire ends.
         if (Burning->IsBurning())
         {
@@ -307,7 +286,7 @@ void AEnemyTorchbearerAI::UpdateBehavior()
         CapitolBuilding->IsAlive())
     {
         const float Distance =
-            GetDistanceToBuilding(CapitolBuilding);
+            EnemyCombatNavigation::SurfaceDistance(GetActorLocation(), CapitolBuilding);
 
         if (Distance <= FireRange)
         {
@@ -367,6 +346,7 @@ void AEnemyTorchbearerAI::StartIgnition(
     }
 
     FireTarget = Building;
+    if (!ApproachFireTarget(Building)) return;
 
     StopMovement();
 
@@ -383,16 +363,7 @@ void AEnemyTorchbearerAI::StartIgnition(
 
     bPreparingIgnition = true;
 
-    FVector Direction =
-        Building->GetComponentsBoundingBox().GetCenter() -
-        GetActorLocation();
-
-    Direction.Z = 0.f;
-
-    if (!Direction.IsNearlyZero())
-    {
-        SetActorRotation(Direction.Rotation());
-    }
+    EnemyCombatNavigation::FaceTarget(this, Building);
 
     // Play ignition montage.
     if (IgniteMontage && GetMesh())
@@ -437,32 +408,9 @@ void AEnemyTorchbearerAI::CompleteIgnition()
         return;
     }
 
-    const float Distance =
-        GetDistanceToBuilding(Building);
+    if (!ApproachFireTarget(Building)) return;
 
-    const bool bIsWall =
-        Building->BuildingType ==
-        ERICBuildingType::Barrier;
-
-    const float AllowedDistance = bIsWall
-        ? WallDetectionDistance
-        : FireRange;
-
-    if (Distance > AllowedDistance + 50.f)
-    {
-        UE_LOG(LogTemp, Warning,
-            TEXT("[Torchbearer] Ignition cancelled. "
-                "Target: %s | Distance: %.1f"),
-            *GetNameSafe(Building),
-            Distance);
-
-        FireTarget.Reset();
-        bHasIgnitedTarget = false;
-
-        ResumeMovement();
-        return;
-    }
-
+    const float Distance = EnemyCombatNavigation::SurfaceDistance(GetActorLocation(), Building);
     UBurningComponent* Burning =
         GetBurningComponent(Building);
 

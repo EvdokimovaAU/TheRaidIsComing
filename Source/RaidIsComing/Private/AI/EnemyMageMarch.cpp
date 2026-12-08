@@ -110,18 +110,19 @@ bool AEnemyMageAI::BuildEscortRoute()
     return true;
 }
 
-void AEnemyMageAI::IssueEscortMove(AEnemyAI* Member, const FVector& Goal, float Speed)
+bool AEnemyMageAI::IssueEscortMove(AEnemyAI* Member, const FVector& Goal, float Speed, bool bValidateUnchangedGoal)
 {
-    if (!IsValid(Member) || !Member->IsAlive()) return;
+    if (!IsValid(Member) || !Member->IsAlive()) return false;
     auto* AI = Cast<AAIController>(Member->GetController());
-    if (!AI) return;
+    if (!AI) return bValidateUnchangedGoal && EnemyCombatNavigation::HasCompletePath(Member, Goal);
     if (auto* Sword = Cast<AEnemySwordsmanAI>(Member))
         Sword->SetEscortSpeedLimit(this, Speed, 10.f);
     else Member->GetCharacterMovement()->MaxWalkSpeed = Speed;
     auto& Move = MarchMoves.FindOrAdd(Member);
     const bool bSameGoal = Move.bIssued && FVector::Dist2D(Move.Goal, Goal) < FMath::Max(30.f, RepathDistance);
-    if (bSameGoal && AI->GetMoveStatus() == EPathFollowingStatus::Moving) return;
-    if (FVector::Dist2D(Member->GetActorLocation(), Goal) <= 10.f) return;
+    if ((bSameGoal && AI->GetMoveStatus() == EPathFollowingStatus::Moving) ||
+        FVector::Dist2D(Member->GetActorLocation(), Goal) <= 10.f)
+        return !bValidateUnchangedGoal || EnemyCombatNavigation::HasCompletePath(Member, Goal);
     // Full paths to corridor points only. Replacing an advancing waypoint does
     // not call StopMovement or zero character velocity.
     FAIMoveRequest Request(Goal);
@@ -130,18 +131,21 @@ void AEnemyMageAI::IssueEscortMove(AEnemyAI* Member, const FVector& Goal, float 
         .SetAllowPartialPath(false).SetCanStrafe(false)
         .SetNavigationFilter(AI->GetDefaultNavigationFilterClass());
     FPathFindingQuery Query;
-    if (!AI->BuildPathfindingQuery(Request, Query)) return;
+    if (!AI->BuildPathfindingQuery(Request, Query)) return false;
     FNavPathSharedPtr Path;
     AI->FindPathForMoveRequest(Request, Query, Path);
-    if (!Path.IsValid() || !Path->IsValid() || Path->IsPartial()) return;
+    if (!Path.IsValid() || !Path->IsValid() || Path->IsPartial()) return false;
     const auto& Points = Path->GetPathPoints();
     if (Points.IsEmpty() ||
         FVector::Dist2D(Points[0].Location, Member->GetActorLocation()) > EnemyCombatNavigation::AcceptanceRadius ||
-        FVector::Dist2D(Points.Last().Location, Goal) > EnemyCombatNavigation::AcceptanceRadius) return;
-    if (!AI->RequestMove(Request, Path).IsValid()) return;
+        FVector::Dist2D(Points.Last().Location, Goal) > EnemyCombatNavigation::AcceptanceRadius) return false;
+    if (!AI->RequestMove(Request, Path).IsValid())
+        return ++Move.ConsecutiveMoveRejections < 3;
+    Move.ConsecutiveMoveRejections = 0;
     AI->bAllowStrafe = false;
     Move.Goal = Goal;
     Move.bIssued = true;
+    return true;
 }
 
 void AEnemyMageAI::UpdateEscortMarch()
@@ -279,9 +283,12 @@ bool AEnemyMageAI::UpdateRecruitMeeting()
     const float Lead = FollowedSwordsman.IsValid()
         ? ProjectOntoEscortRoute(FollowedSwordsman->GetActorLocation(), 0.f, EscortRouteDistances.Last())
         : ProjectOntoEscortRoute(GetActorLocation(), 0.f, EscortRouteDistances.Last());
-    IssueEscortMove(Recruit, MeetingSlots.FindChecked(Recruit), Recruit->MovementSpeed);
     bApproachingMeeting |= MeetingProgress - Lead <= 180.f;
-    if (!bApproachingMeeting) return false;
+    if (!bApproachingMeeting)
+    {
+        IssueEscortMove(Recruit, MeetingSlots.FindChecked(Recruit), Recruit->MovementSpeed);
+        return false;
+    }
     bool bReady = true;
     float Speed = NormalMovementSpeed;
     for (const auto& Weak : EscortGroup) if (Weak.IsValid()) Speed = FMath::Min(Speed, Weak->MovementSpeed);
@@ -289,9 +296,8 @@ bool AEnemyMageAI::UpdateRecruitMeeting()
     {
         auto* Member = Entry.Key.Get();
         if (!IsValid(Member) || !Member->IsAlive()) { CancelRecruitMeeting(TEXT("member disappeared")); return false; }
-        if (!EnemyCombatNavigation::HasCompletePath(Member, Entry.Value))
+        if (!IssueEscortMove(Member, Entry.Value, Speed, true))
         { CancelRecruitMeeting(TEXT("meeting position became unreachable")); return false; }
-        IssueEscortMove(Member, Entry.Value, Speed);
         bReady &= FVector::Dist2D(Member->GetActorLocation(), Entry.Value) <= 12.f;
     }
     if (!bReady) return true;

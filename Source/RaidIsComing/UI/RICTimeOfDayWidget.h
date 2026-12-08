@@ -5,6 +5,7 @@
 
 class ADayNightManager;
 class UWidgetAnimation;
+class UImage;
 
 UCLASS()
 class URICTimeOfDayWidget : public UUserWidget
@@ -18,6 +19,8 @@ protected:
 private:
     UPROPERTY(Transient, BlueprintReadOnly, Category = "Time of Day", meta = (BindWidgetAnimOptional, AllowPrivateAccess = "true"))
     TObjectPtr<UWidgetAnimation> StartNight;
+
+    TStaticArray<TWeakObjectPtr<UImage>, 5> SkyImages;
 
     void ApplyImageBlend();
     float NightBlend = 0.0f;

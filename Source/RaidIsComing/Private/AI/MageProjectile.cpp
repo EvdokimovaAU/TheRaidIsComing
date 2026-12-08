@@ -13,32 +13,18 @@
 namespace
 {
     AEnemyBarrier* FindProtectingBarrier(
-        const AEnemyAI* Enemy)
+        const FVector& Location, const TArray<AEnemyBarrier*>& ActiveBarriers)
     {
-        if (!IsValid(Enemy) || !Enemy->GetWorld())
-        {
-            return nullptr;
-        }
-
         AEnemyBarrier* ClosestBarrier = nullptr;
         float ClosestDistanceSq = TNumericLimits<float>::Max();
 
-        for (TActorIterator<AEnemyBarrier> It(Enemy->GetWorld());
-            It; ++It)
+        for (AEnemyBarrier* Barrier : ActiveBarriers)
         {
-            AEnemyBarrier* Barrier = *It;
-
-            if (!IsValid(Barrier) ||
-                !Barrier->IsBarrierActive() ||
-                !Barrier->ContainsLocation(
-                    Enemy->GetActorLocation()))
-            {
-                continue;
-            }
+            if (!Barrier->ContainsLocation(Location)) continue;
 
             const float DistanceSq = FVector::DistSquared(
                 Barrier->GetActorLocation(),
-                Enemy->GetActorLocation()
+                Location
             );
 
             if (DistanceSq < ClosestDistanceSq)
@@ -230,30 +216,27 @@ void AMageProjectile::ApplySplashDamage(
 
     TSet<TWeakObjectPtr<AEnemyBarrier>> HitBarriers;
 
+    TSet<AEnemyAI*> Candidates;
+    if (auto* DirectTarget = Cast<AEnemyAI>(TargetActor.Get()))
+        Candidates.Add(DirectTarget);
+
+    const double RadiusSq = FMath::Square(static_cast<double>(ProjectileSplashRadius));
     for (TActorIterator<AEnemyAI> It(World); It; ++It)
     {
         AEnemyAI* Enemy = *It;
+        if (IsValid(Enemy) && FVector::DistSquared(ImpactLocation, Enemy->GetActorLocation()) <= RadiusSq)
+            Candidates.Add(Enemy);
+    }
 
-        if (!IsValid(Enemy) || !Enemy->IsAlive())
-        {
-            continue;
-        }
+    TArray<AEnemyBarrier*> ActiveBarriers;
+    for (TActorIterator<AEnemyBarrier> It(World); It; ++It)
+        if (IsValid(*It) && It->IsBarrierActive()) ActiveBarriers.Add(*It);
 
-        const float Distance = FVector::Dist(
-            ImpactLocation,
-            Enemy->GetActorLocation()
-        );
-
-        if (Enemy != TargetActor.Get() && Distance > ProjectileSplashRadius)
-        {
-            continue;
-        }
-
+    for (AEnemyAI* Enemy : Candidates)
+    {
+        if (!IsValid(Enemy) || !Enemy->IsAlive()) continue;
         EnemiesInRange.Add(Enemy);
-
-        AEnemyBarrier* Barrier =
-            FindProtectingBarrier(Enemy);
-
+        AEnemyBarrier* Barrier = FindProtectingBarrier(Enemy->GetActorLocation(), ActiveBarriers);
         if (IsValid(Barrier))
         {
             ProtectedEnemies.Add(Enemy);

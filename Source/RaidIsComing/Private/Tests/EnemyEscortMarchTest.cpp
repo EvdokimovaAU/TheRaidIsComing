@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 #include "Misc/AutomationTest.h"
 #include "AI/EnemyMageAI.h"
+#include "../AI/EnemyCombatNavigation.h"
 #include "AI/EnemySwordsmanAI.h"
 #include "AI/EnemyBarrier.h"
 #include "Construction/RICBuilding.h"
@@ -181,8 +182,14 @@ bool FEnemyEscortMarchTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Rejected Capitol swordsman remains independent"), NearCapSword->HasEscortMage());
     Sword->SetActorRotation(FRotator::ZeroRotator);
     Sword->AttackCapitol();
-    const FVector ToCapitol = (Capitol->GetActorLocation() - Sword->GetActorLocation()).GetSafeNormal2D();
-    TestTrue(TEXT("Capitol attack faces the Capitol"), FVector::DotProduct(Sword->GetActorForwardVector(), ToCapitol) > 0.99f);
+    FVector SurfacePoint;
+    if (TestTrue(TEXT("Capitol has a melee surface"),
+        EnemyCombatNavigation::GetSurfacePoint(Sword->GetActorLocation(), Capitol, SurfacePoint)))
+    {
+        const FVector ToSurface = (SurfacePoint - Sword->GetActorLocation()).GetSafeNormal2D();
+        TestTrue(TEXT("Capitol attack faces the struck surface"), FVector::DotProduct(Sword->GetActorForwardVector(), ToSurface) > 0.99f);
+    }
+
     AddInfo(FString::Printf(TEXT("Scenario=%d reserved=%d joined=%d cancelled=%d domes=%d"),
         Scenario, bRecruitReserved, bRecruitJoined, bRecruitCancelled, DomeCount));
     }

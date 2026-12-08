@@ -192,9 +192,10 @@ void UVictoryScreenComponent::ShowVictory()
 
     FInputModeUIOnly InputMode;
 
-    InputMode.SetWidgetToFocus(
-        VictoryWidget->TakeWidget()
-    );
+    auto* FocusButton = Cast<UButton>(VictoryWidget->GetWidgetFromName(TEXT("NextLevel")));
+    if (!FocusButton || !FocusButton->GetIsEnabled() || !FocusButton->IsVisible())
+        FocusButton = Cast<UButton>(VictoryWidget->GetWidgetFromName(TEXT("ToMenu")));
+    if (FocusButton) InputMode.SetWidgetToFocus(FocusButton->TakeWidget());
 
     InputMode.SetLockMouseToViewportBehavior(
         EMouseLockMode::DoNotLock

@@ -378,10 +378,14 @@ void ASearchlight::RevealEnemiesInBeam()
     TArray<FOverlapResult> Hits;
     GetWorld()->OverlapMultiByObjectType(Hits, SpotLight->GetComponentLocation(), FQuat::Identity,
         FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeSphere(Range));
+    TSet<AEnemyAI*, DefaultKeyFuncs<AEnemyAI*>, TInlineSetAllocator<16>> CheckedEnemies;
     for (const FOverlapResult& Hit : Hits)
     {
         auto* Enemy = Cast<AEnemyAI>(Hit.GetActor());
-        if (IsValid(Enemy) && !Enemy->bRevealedBySearchlight && Enemy->IsAlive() && IsActorIlluminated(Enemy))
+        if (!IsValid(Enemy) || Enemy->bRevealedBySearchlight || !Enemy->IsAlive()) continue;
+        bool bAlreadyChecked;
+        CheckedEnemies.Add(Enemy, &bAlreadyChecked);
+        if (!bAlreadyChecked && IsActorIlluminated(Enemy))
             Enemy->bRevealedBySearchlight = true;
     }
 }
@@ -535,6 +539,15 @@ bool ASearchlight::IsActorIlluminated(const AActor* TargetActor) const
         if (Box.Center.ContainsNaN() || Box.HalfAxes[0].ContainsNaN()
             || Box.HalfAxes[1].ContainsNaN() || Box.HalfAxes[2].ContainsNaN()
             || Box.CapsuleHalfSegment.ContainsNaN() || !FMath::IsFinite(Box.Radius)) continue;
+
+        // A bounding sphere gives a conservative rejection before the exact shape test.
+        const double BoundingRadius = Box.Radius + Box.CapsuleHalfSegment.Size() +
+            Box.HalfAxes[0].Size() + Box.HalfAxes[1].Size() + Box.HalfAxes[2].Size() + Tolerance;
+        const double AxialDistance = FVector::DotProduct(Box.Center, Axis);
+        if (AxialDistance < -BoundingRadius || Box.Center.SizeSquared() > FMath::Square(1.0 + BoundingRadius))
+            continue;
+        const double RadialDistance = (Box.Center - Axis * AxialDistance).Size();
+        if (RadialDistance * CosAngle - AxialDistance * SinAngle > BoundingRadius) continue;
 
         if (SearchlightGeometry::Intersects(Box, Axis, CosAngle, SinAngle, Tolerance)) return true;
     }

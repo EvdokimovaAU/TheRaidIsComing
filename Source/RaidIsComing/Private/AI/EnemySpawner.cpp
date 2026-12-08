@@ -264,12 +264,6 @@ bool AEnemySpawner::IsFarEnoughFromEnemies(
             OtherRadius +
             MinimumSpawnDistance;
 
-        const float HorizontalDistance =
-            FVector::Dist2D(
-                Location,
-                Other->GetActorLocation()
-            );
-
         const float VerticalDistance =
             FMath::Abs(
                 Location.Z -
@@ -284,7 +278,8 @@ bool AEnemySpawner::IsFarEnoughFromEnemies(
             continue;
         }
 
-        if (HorizontalDistance < RequiredDistance)
+        if (RequiredDistance > 0.f && FVector::DistSquared2D(Location, Other->GetActorLocation()) <
+            FMath::Square(static_cast<double>(RequiredDistance)))
         {
             return false;
         }

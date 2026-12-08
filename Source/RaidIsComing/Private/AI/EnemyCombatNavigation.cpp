@@ -14,7 +14,14 @@ namespace EnemyCombatNavigation
     void FaceTarget(AEnemyAI* Enemy, const AActor* Target)
     {
         if (!IsValid(Enemy) || !IsValid(Target)) return;
-        const FVector Direction = (Target->GetActorLocation() - Enemy->GetActorLocation()).GetSafeNormal2D();
+        const FVector Position = Enemy->GetActorLocation();
+        FVector AimPoint = Target->GetActorLocation();
+        if (const auto* Building = Cast<ARICBuilding>(Target))
+        {
+            FVector SurfacePoint;
+            if (GetSurfacePoint(Position, Building, SurfacePoint)) AimPoint = SurfacePoint;
+        }
+        const FVector Direction = (AimPoint - Position).GetSafeNormal2D();
         if (Direction.IsNearlyZero()) return;
         const FRotator Facing = Direction.Rotation();
         Enemy->SetActorRotation(Facing);
@@ -110,6 +117,12 @@ namespace EnemyCombatNavigation
             ? FVector::Distance(Position, Point) : TNumericLimits<float>::Max();
     }
 
+    static float GetMeleeReach(const AEnemyAI* Enemy, float Range)
+    {
+        constexpr float MaxSurfaceGap = 48.f;
+        return FMath::Min(Range, Enemy->GetCapsuleComponent()->GetScaledCapsuleRadius() + MaxSurfaceGap);
+    }
+
     static bool CanAttackFrom(const AEnemyAI* Enemy, const FVector& Position,
         const ARICBuilding* Building, float Range)
     {
@@ -130,7 +143,7 @@ namespace EnemyCombatNavigation
 
     bool CanAttack(const AEnemyAI* Enemy, const ARICBuilding* Building, float Range)
     {
-        return Enemy && CanAttackFrom(Enemy, Enemy->GetActorLocation(), Building, Range);
+        return Enemy && CanAttackFrom(Enemy, Enemy->GetActorLocation(), Building, GetMeleeReach(Enemy, Range));
     }
 
     bool HasCompletePath(AEnemyAI* Enemy, const FVector& Destination)
@@ -156,6 +169,7 @@ namespace EnemyCombatNavigation
         const auto* Capsule = Enemy->GetCapsuleComponent();
         const float Radius = Capsule->GetScaledCapsuleRadius();
         const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+        Range = GetMeleeReach(Enemy, Range);
         const float Offset = FMath::Max(Radius + 4.f, Range - AcceptanceRadius - 12.f);
         const FVector Start = Enemy->GetActorLocation();
         const ANavigationData* NavData = Nav->GetNavDataForProps(Enemy->GetNavAgentPropertiesRef(), Start);
@@ -216,6 +230,8 @@ namespace EnemyCombatNavigation
         // The nearest surface in straight-line distance may require a long
         // detour around the building. Compare complete path lengths so nearby
         // companions do not choose opposite routes to nearly identical points.
+        const FVector Front = Building->GetActorForwardVector().GetSafeNormal2D();
+        constexpr double SideApproachPenalty = 120.0;
         double BestLength = TNumericLimits<double>::Max();
         bool bFound = false;
         for (const FNavLocation& Projected : Candidates)
@@ -267,7 +283,9 @@ namespace EnemyCombatNavigation
             if (!IsValid(Path) || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.IsEmpty() ||
                 FVector::Dist2D(Path->PathPoints[0], Enemy->GetActorLocation()) > AcceptanceRadius ||
                 FVector::Dist2D(Path->PathPoints.Last(), Candidate) > AcceptanceRadius) continue;
-            const double Length = Path->GetPathLength();
+            const FVector Side = (Position - Building->GetActorLocation()).GetSafeNormal2D();
+            const double Facing = FMath::Clamp(FVector::DotProduct(Front, Side), 0.0, 1.0);
+            const double Length = Path->GetPathLength() + SideApproachPenalty * (1.0 - Facing);
             if (Length < BestLength)
             {
                 BestLength = Length;
