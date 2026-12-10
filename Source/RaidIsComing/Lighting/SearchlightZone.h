@@ -38,6 +38,10 @@ protected:
     virtual void BeginPlay() override;
 
 private:
+    bool bIsSelected = false;
+
+    UFUNCTION()
+    void HandleNightStateChanged(bool bNight);
     UPROPERTY(Transient)
     TObjectPtr<class UMaterialInterface> SelectionMaterial;
     void PrepareMaterials();
