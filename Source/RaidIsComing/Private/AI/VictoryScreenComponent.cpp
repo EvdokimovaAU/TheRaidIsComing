@@ -10,6 +10,8 @@
 #include "Components/Button.h"
 #include "Components/ButtonSlot.h"
 #include "Components/Image.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
 #include "Engine/Texture2D.h"
 #include "UObject/ConstructorHelpers.h"
 #include "GameFramework/PlayerController.h"
@@ -22,6 +24,8 @@ UVictoryScreenComponent::UVictoryScreenComponent()
     PrimaryComponentTick.bCanEverTick = false;
     static ConstructorHelpers::FObjectFinder<UTexture2D> Texture(TEXT("/Game/Assets/UI/NextLevel.NextLevel"));
     NextLevelTexture = Texture.Object;
+    DefaultVictoryWidgetClass = TSoftClassPtr<UUserWidget>(
+        FSoftObjectPath(TEXT("/Game/UI/All_WBP/WBP_VictoryScreen.WBP_VictoryScreen_C")));
 }
 
 void UVictoryScreenComponent::BeginPlay()
@@ -52,6 +56,12 @@ void UVictoryScreenComponent::BeginPlay()
             }
         }
     }
+    if (!VictoryWidgetClass && !DefaultVictoryWidgetClass.IsValid() && GetNetMode() != NM_DedicatedServer)
+    {
+        VictoryWidgetPreload = UAssetManager::GetStreamableManager().RequestAsyncLoad(
+            DefaultVictoryWidgetClass.ToSoftObjectPath());
+    }
+
     WaveManager->OnAllWavesCompleted.AddDynamic(
         this,
         &UVictoryScreenComponent::HandleAllWavesCompleted
@@ -72,6 +82,7 @@ void UVictoryScreenComponent::EndPlay(
         );
     }
 
+    VictoryWidgetPreload.Reset();
     Super::EndPlay(EndPlayReason);
 }
 
@@ -122,8 +133,7 @@ void UVictoryScreenComponent::ShowVictory()
 
     if (!VictoryWidgetClass)
     {
-        VictoryWidgetClass = LoadClass<UUserWidget>(nullptr,
-            TEXT("/Game/UI/All_WBP/WBP_VictoryScreen.WBP_VictoryScreen_C"));
+        VictoryWidgetClass = DefaultVictoryWidgetClass.LoadSynchronous();
         if (!VictoryWidgetClass) return;
     }
 

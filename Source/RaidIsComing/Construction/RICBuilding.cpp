@@ -8,6 +8,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "NavAreas/NavArea_Null.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogRICBuilding, Log, All);
+
 ARICBuilding::ARICBuilding()
 {
     PrimaryActorTick.bCanEverTick = false;
@@ -143,7 +145,7 @@ void ARICBuilding::BeginPlay()
             }), true);
     }
     UE_LOG(
-        LogTemp,
+        LogRICBuilding,
         Log,
         TEXT("[Building] Initialized: %s | Type: %d | Destructible: %s | HP: %.1f"),
         *GetName(),
@@ -183,8 +185,8 @@ float ARICBuilding::TakeDamage(
     );
 
     UE_LOG(
-        LogTemp,
-        Warning,
+        LogRICBuilding,
+        Verbose,
         TEXT("[Building] %s received %.1f damage | HP: %.1f / %.1f"),
         *GetName(),
         AppliedDamage,

@@ -7,6 +7,7 @@
 #include "EnemyAI.generated.h"
 
 class AEnemyAI;
+class UNavigationPath;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
     FOnEnemyDied,
@@ -95,7 +96,9 @@ public:
     UFUNCTION(BlueprintCallable, Category = "AI|Balance")
     virtual void ApplyEnemyBalance();
 
-    bool FindCapitolLane(const FVector& Goal, FVector& Waypoint, TArray<FVector>* Route = nullptr);
+    // DirectPath, when provided, must be the current query from this actor to Goal.
+    bool FindCapitolLane(const FVector& Goal, FVector& Waypoint, TArray<FVector>* Route = nullptr,
+        const UNavigationPath* DirectPath = nullptr);
     virtual void Die() override;
 
 protected:

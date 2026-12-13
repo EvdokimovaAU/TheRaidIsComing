@@ -1,5 +1,7 @@
 #include "Searchlight.h"
 
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+
 #include "DayNightManager.h"
 #include "SearchlightZone.h"
 #include "AI/EnemyAI.h"
@@ -22,9 +24,20 @@
 
 namespace SearchlightGeometry
 {
-    // All coordinates are relative to the light and divided by its range.
-    // The light volume is a circular cone intersected with a unit sphere:
-    // attenuation distance is radial, not distance along the cone axis.
+    struct FBeam
+    {
+        FVector Origin;
+        FVector Axis;
+        double Range;
+        double CosAngle;
+        double SinAngle;
+        double Tolerance;
+    };
+
+    bool IsIlluminated(const AActor* TargetActor, const FBeam& Beam);
+
+    // Shape coordinates are relative to the light and divided by its range.
+    // The light volume is the intersection of a circular cone and a unit sphere.
     struct FVolume
     {
         FVector Center = FVector::ZeroVector;
@@ -163,6 +176,23 @@ namespace SearchlightGeometry
         }
         return Closest.SizeSquared() <= Tolerance * Tolerance;
     }
+}
+
+static TOptional<SearchlightGeometry::FBeam> MakeSearchlightBeam(const USpotLightComponent& Light)
+{
+    const double Range = Light.AttenuationRadius;
+    const double Angle = Light.OuterConeAngle;
+    if (!FMath::IsFinite(Range) || Range <= 0.0
+        || !FMath::IsFinite(Angle) || Angle <= 0.0 || Angle >= 90.0)
+    {
+        return {};
+    }
+    const FVector Origin = Light.GetComponentLocation();
+    const FVector Axis = Light.GetForwardVector().GetSafeNormal();
+    if (Origin.ContainsNaN() || Axis.ContainsNaN() || Axis.IsNearlyZero()) return {};
+    const double Radians = FMath::DegreesToRadians(Angle);
+    return SearchlightGeometry::FBeam{Origin, Axis, Range, FMath::Cos(Radians),
+        FMath::Sin(Radians), 0.01 / Range}; // Contact tolerance in normalized units.
 }
 
 ASearchlight::ASearchlight()
@@ -372,12 +402,17 @@ void ASearchlight::Tick(float DeltaSeconds)
 
 void ASearchlight::RevealEnemiesInBeam()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(RIC_RevealEnemiesInBeam);
+
+    if (!IsLightActive() || !SpotLight->bAffectsWorld) return;
+
     const float Range = SpotLight->AttenuationRadius;
-    if (Range <= 0.f || !SpotLight->bAffectsWorld) return;
+    if (!FMath::IsFinite(Range) || Range <= 0.f) return;
 
     TArray<FOverlapResult> Hits;
     GetWorld()->OverlapMultiByObjectType(Hits, SpotLight->GetComponentLocation(), FQuat::Identity,
         FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeSphere(Range));
+    TOptional<SearchlightGeometry::FBeam> Beam;
     TSet<AEnemyAI*, DefaultKeyFuncs<AEnemyAI*>, TInlineSetAllocator<16>> CheckedEnemies;
     for (const FOverlapResult& Hit : Hits)
     {
@@ -385,7 +420,13 @@ void ASearchlight::RevealEnemiesInBeam()
         if (!IsValid(Enemy) || Enemy->bRevealedBySearchlight || !Enemy->IsAlive()) continue;
         bool bAlreadyChecked;
         CheckedEnemies.Add(Enemy, &bAlreadyChecked);
-        if (!bAlreadyChecked && IsActorIlluminated(Enemy))
+        if (bAlreadyChecked) continue;
+        if (!Beam.IsSet())
+        {
+            Beam = MakeSearchlightBeam(*SpotLight);
+            if (!Beam.IsSet()) return;
+        }
+        if (SearchlightGeometry::IsIlluminated(Enemy, Beam.GetValue()))
             Enemy->bRevealedBySearchlight = true;
     }
 }
@@ -438,28 +479,20 @@ void ASearchlight::UpdateBeamRotation(float DeltaSeconds)
 
 bool ASearchlight::IsActorIlluminated(const AActor* TargetActor) const
 {
-    if (!IsLightActive() || !IsValid(TargetActor) || TargetActor == this
-        || TargetActor->IsActorBeingDestroyed() || !SpotLight->bAffectsWorld)
+    if (!IsLightActive() || !SpotLight->bAffectsWorld || TargetActor == this)
     {
         return false;
     }
 
-    const double Range = SpotLight->AttenuationRadius;
-    const double Angle = SpotLight->OuterConeAngle;
-    if (!FMath::IsFinite(Range) || Range <= 0.0
-        || !FMath::IsFinite(Angle) || Angle <= 0.0 || Angle >= 90.0)
-    {
-        return false;
-    }
-    const FVector Origin = SpotLight->GetComponentLocation();
-    const FVector Axis = SpotLight->GetForwardVector().GetSafeNormal();
-    if (Origin.ContainsNaN() || Axis.ContainsNaN() || Axis.IsNearlyZero()) return false;
-    const double Radians = FMath::DegreesToRadians(Angle);
-    const double CosAngle = FMath::Cos(Radians);
-    const double SinAngle = FMath::Sin(Radians);
-    // Contact tolerance: 0.01 cm in world space.
-    const double Tolerance = 0.01 / Range;
+    const auto Beam = MakeSearchlightBeam(*SpotLight);
+    return Beam.IsSet() && SearchlightGeometry::IsIlluminated(TargetActor, Beam.GetValue());
+}
 
+bool SearchlightGeometry::IsIlluminated(const AActor* TargetActor, const FBeam& Beam)
+{
+    if (!IsValid(TargetActor) || TargetActor->IsActorBeingDestroyed()) return false;
+
+    const auto& [Origin, Axis, Range, CosAngle, SinAngle, Tolerance] = Beam;
     TInlineComponentArray<UPrimitiveComponent*> Components;
     TargetActor->GetComponents(Components);
     static const FName IgnoreTag(TEXT("IgnoreSearchlight"));

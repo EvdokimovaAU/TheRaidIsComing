@@ -1,5 +1,7 @@
 #include "RICConstructionComponent.h"
 
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+
 #include "RICBuilding.h"
 #include "RICBuildZone.h"
 #include "RICPlacementMath.h"
@@ -473,6 +475,8 @@ void URICConstructionComponent::TickComponent(
 
 void URICConstructionComponent::UpdatePreviewPosition()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(RIC_UpdateConstructionPreview);
+
     bHasValidZonePosition = false;
 
     if (!IsBuildingMode())
@@ -515,15 +519,12 @@ void URICConstructionComponent::UpdatePreviewPosition()
     double BestDistanceSquared = 1.e30;
     FVector BestLocation = FVector::ZeroVector;
 
-    for (TActorIterator<ARICBuildZone> It(World); It; ++It)
+    const auto EvaluateZone = [&](const ARICBuildZone* Zone, bool bCheckPointInZone)
     {
-        ARICBuildZone* Zone = *It;
-
         if (!Zone->IsBuildingAllowed(SelectedType)
-            || !IsSupportedZone(*Zone)
-            || (!PreviewHighlightTarget.IsExplicitlyNull() && PreviewHighlightTarget.Get() != Zone))
+            || !IsSupportedZone(*Zone))
         {
-            continue;
+            return;
         }
 
         // Пересечение луча курсора с плоскостью этой зоны.
@@ -534,15 +535,15 @@ void URICConstructionComponent::UpdatePreviewPosition()
 
         if (DistanceAlongRay < 0.0)
         {
-            continue;
+            return;
         }
 
         const FVector CursorOnPlane =
             RayOrigin + RayDirection * DistanceAlongRay;
 
-        if (!PreviewHighlightTarget.IsExplicitlyNull() && !IsPointInZone(*Zone, CursorOnPlane))
+        if (bCheckPointInZone && !IsPointInZone(*Zone, CursorOnPlane))
         {
-            continue;
+            return;
         }
 
         FVector WantedCenter = CursorOnPlane;
@@ -562,7 +563,7 @@ void URICConstructionComponent::UpdatePreviewPosition()
             WantedCenter,
             ValidCenter))
         {
-            continue;
+            return;
         }
 
         const FVector CandidateLocation(
@@ -576,7 +577,7 @@ void URICConstructionComponent::UpdatePreviewPosition()
                 FVector2D(FixedGroundPosition->X, FixedGroundPosition->Y), 0.01)
                 || !FMath::IsNearlyEqual(ZoneZ, FixedGroundPosition->Z, 0.01)))
         {
-            continue;
+            return;
         }
 
         const double DX =
@@ -594,12 +595,40 @@ void URICConstructionComponent::UpdatePreviewPosition()
 
             bHasValidZonePosition = true;
         }
+    };
+
+    if (PreviewHighlightTarget.IsExplicitlyNull())
+    {
+        for (TActorIterator<ARICBuildZone> It(World); It; ++It)
+        {
+            EvaluateZone(*It, false);
+        }
+    }
+    else if (const ARICBuildZone* Zone = Cast<ARICBuildZone>(PreviewHighlightTarget.Get()))
+    {
+        if (Zone->GetWorld() == World && Zone->GetLevel() == World->PersistentLevel)
+        {
+            EvaluateZone(Zone, true);
+        }
+        else
+        {
+            // Keep the iterator's active-level filtering for streamed zones.
+            for (TActorIterator<ARICBuildZone> It(World); It; ++It)
+            {
+                if (*It != Zone) continue;
+                EvaluateZone(Zone, true);
+                break;
+            }
+        }
     }
 
-    PreviewActor->SetActorHiddenInGame(
-        !bHasValidZonePosition);
+    const bool bHidePreview = !bHasValidZonePosition;
+    if (PreviewActor->IsHidden() != bHidePreview)
+    {
+        PreviewActor->SetActorHiddenInGame(bHidePreview);
+    }
 
-    if (bHasValidZonePosition)
+    if (bHasValidZonePosition && PreviewActor->GetActorLocation() != BestLocation)
     {
         PreviewActor->SetActorLocation(BestLocation);
     }

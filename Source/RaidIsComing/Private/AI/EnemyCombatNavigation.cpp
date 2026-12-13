@@ -1,4 +1,6 @@
 #include "EnemyCombatNavigation.h"
+
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "AI/EnemyAI.h"
 #include "Construction/RICBuilding.h"
 #include "Components/CapsuleComponent.h"
@@ -163,6 +165,8 @@ namespace EnemyCombatNavigation
         FVector& Destination, const TArray<FVector>& Reserved, float Separation,
         const FVector* GroupAnchor, float GroupRadius)
     {
+        TRACE_CPUPROFILER_EVENT_SCOPE(RIC_FindCombatApproach);
+
         if (!Enemy || !IsValid(Building)) return false;
         auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(Enemy->GetWorld());
         if (!Nav) return false;
@@ -222,10 +226,11 @@ namespace EnemyCombatNavigation
             if (!bAlreadySeen) Candidates.Add(Projected);
         }
         }
-        Candidates.Sort([Enemy](const FNavLocation& A, const FNavLocation& B)
+        const FVector EnemyLocation = Enemy->GetActorLocation();
+        Candidates.Sort([EnemyLocation](const FNavLocation& A, const FNavLocation& B)
         {
-            return FVector::DistSquared2D(A.Location, Enemy->GetActorLocation()) <
-                FVector::DistSquared2D(B.Location, Enemy->GetActorLocation());
+            return FVector::DistSquared2D(A.Location, EnemyLocation) <
+                FVector::DistSquared2D(B.Location, EnemyLocation);
         });
         // The nearest surface in straight-line distance may require a long
         // detour around the building. Compare complete path lengths so nearby

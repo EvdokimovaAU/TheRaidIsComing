@@ -5,6 +5,7 @@
 #include "AI/GameBalanceManager.h"
 #include "AI/MageProjectile.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationEditorCommon.h"
 
@@ -64,6 +65,29 @@ bool FRICMageDamageTest::RunTest(const FString& Parameters)
     FireAtMage(280.f);
     TestEqual(TEXT("Nearby enemy without query collision hit once"), Nearby->CurrentHP, NearbyHP - 30.f);
     TestEqual(TEXT("Overlapping capsule with center outside splash is excluded"), Outside->CurrentHP, OutsideHP);
+    auto* OverlappingBarrier = World->SpawnActor<AEnemyBarrier>(Origin, FRotator::ZeroRotator);
+    if (!TestNotNull(TEXT("Overlapping barrier"), OverlappingBarrier)) return false;
+    Barrier->ActivateBarrier(24.f, 0.f);
+    OverlappingBarrier->ActivateBarrier(24.f, 0.f);
+
+    AEnemyBarrier* FirstBarrier = nullptr;
+    for (TActorIterator<AEnemyBarrier> It(World); It; ++It)
+    {
+        if (It->ContainsLocation(Origin))
+        {
+            FirstBarrier = *It;
+            break;
+        }
+    }
+    if (!TestNotNull(TEXT("First barrier at equal distance"), FirstBarrier)) return false;
+    AEnemyBarrier* RemainingBarrier = FirstBarrier == Barrier ? OverlappingBarrier : Barrier;
+    FireAtMage();
+    TestEqual(TEXT("Equal-distance barriers preserve the original tie order"), FirstBarrier->CurrentBarrierHP, 9.f);
+    TestEqual(TEXT("Second barrier is untouched"), RemainingBarrier->CurrentBarrierHP, 24.f);
+    FirstBarrier->Destroy();
+    FireAtMage();
+    TestEqual(TEXT("A destroyed barrier no longer intercepts the hit"), RemainingBarrier->CurrentBarrierHP, 9.f);
+
     Mage->ReceiveDamage(Mage->CurrentHP);
     TestTrue(TEXT("Lethal damage completes mage death handling"), Mage->bIsDead);
     return true;

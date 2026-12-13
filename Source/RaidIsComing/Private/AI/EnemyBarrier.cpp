@@ -1,5 +1,7 @@
 
 #include "AI/EnemyBarrier.h"
+#include "EnemyBarrierRegistry.h"
+#include "Engine/World.h"
 
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -99,6 +101,10 @@ void AEnemyBarrier::ActivateBarrier(
         FMath::Max(0.0f, InHP);
 
     bActive = CurrentBarrierHP > 0.0f;
+    if (auto* Registry = GetWorld()->GetSubsystem<UEnemyBarrierRegistry>())
+    {
+        Registry->UpdateBarrier(*this, bActive);
+    }
 
     SphereVisual->SetVisibility(bActive);
 
@@ -150,6 +156,10 @@ void AEnemyBarrier::RemoveBarrier()
 
     bActive = false;
     CurrentBarrierHP = 0.0f;
+    if (auto* Registry = GetWorld()->GetSubsystem<UEnemyBarrierRegistry>())
+    {
+        Registry->UpdateBarrier(*this, false);
+    }
 
     SphereVisual->SetVisibility(false);
 
@@ -205,6 +215,11 @@ void AEnemyBarrier::EndPlay(
 {
     GetWorldTimerManager().ClearTimer(
         ExpirationTimer);
+
+    if (auto* Registry = GetWorld()->GetSubsystem<UEnemyBarrierRegistry>())
+    {
+        Registry->UpdateBarrier(*this, false);
+    }
 
     Super::EndPlay(EndPlayReason);
 }

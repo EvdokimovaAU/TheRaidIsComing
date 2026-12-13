@@ -1,5 +1,7 @@
 ﻿
 #include "AI/EnemySwordsmanAI.h"
+
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "AI/EnemyMageAI.h"
 #include "EnemyCombatNavigation.h"
 #include "AI/EnemySwordsmanAnimInstance.h"
@@ -66,14 +68,6 @@ void AEnemySwordsmanAI::BeginPlay()
         this,
         &AEnemySwordsmanAI::CheckWallAhead,
         FMath::Max(WallCheckInterval, 0.05f),
-        true
-    );
-
-    GetWorldTimerManager().SetTimer(
-        MageWaitingTimer,
-        this,
-        &AEnemySwordsmanAI::CheckMageWaitingState,
-        0.25f,
         true
     );
 
@@ -154,6 +148,16 @@ bool AEnemySwordsmanAI::TryAssignEscortMage(AActor* Mage)
     }
 
     EscortMage = Mage;
+    if (!GetWorldTimerManager().IsTimerActive(MageWaitingTimer))
+    {
+        GetWorldTimerManager().SetTimer(
+            MageWaitingTimer,
+            this,
+            &AEnemySwordsmanAI::CheckMageWaitingState,
+            0.25f,
+            true
+        );
+    }
 
     UE_LOG(LogTemp, Log,
         TEXT("[Swordsman] Assigned to mage: %s"),
@@ -174,6 +178,10 @@ void AEnemySwordsmanAI::ReleaseEscortMage(AActor* Mage)
     ClearEscortSpeedLimit(Mage);
     WaitingForMage.Reset();
     EscortMage.Reset();
+    if (SpeedLimitOwner.IsExplicitlyNull())
+    {
+        GetWorldTimerManager().ClearTimer(MageWaitingTimer);
+    }
     if (IsAlive()) MoveToTarget();
 
     UE_LOG(LogTemp, Log,
@@ -254,6 +262,8 @@ void AEnemySwordsmanAI::ResumeAfterMage(AActor* Mage)
 
 void AEnemySwordsmanAI::CheckMageWaitingState()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(RIC_SwordsmanCheckMageWaitingState);
+
     if (!IsAlive())
     {
         return;
@@ -284,6 +294,11 @@ void AEnemySwordsmanAI::CheckMageWaitingState()
             MoveToTarget();
         }
 
+        if (EscortMage.IsExplicitlyNull() && WaitingForMage.IsExplicitlyNull()
+            && SpeedLimitOwner.IsExplicitlyNull())
+        {
+            GetWorldTimerManager().ClearTimer(MageWaitingTimer);
+        }
         return;
     }
 
@@ -476,6 +491,8 @@ float AEnemySwordsmanAI::GetDistanceToWall(const AActor* Wall) const
 
 void AEnemySwordsmanAI::CheckWallAhead()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(RIC_SwordsmanCheckWallAhead);
+
     if (FVector::Dist2D(GetActorLocation(), RejectedFromPosition) > 100.f)
         OnCombatNavigationChanged(nullptr);
     if (bApproachingWall && !IsEscortMovementControlled())
@@ -1135,6 +1152,8 @@ void AEnemySwordsmanAI::OnWallDestroyed()
 
 void AEnemySwordsmanAI::CheckCapitolDistance()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(RIC_SwordsmanCheckCapitolDistance);
+
     if (IsEscortCombatBlocked() || IsWaitingForMage()) return;
     if (!IsAlive() || bAttackingCapitol ||
         bAttackingWall || bAvoidingWall)

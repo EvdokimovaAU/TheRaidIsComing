@@ -157,11 +157,12 @@ bool AEnemyMageAI::IsSwordsman(const AEnemyAI* Enemy) const
 
 void AEnemyMageAI::FindAlliesAhead()
 {
-    AlliesAhead.Empty();
+    AlliesAhead.Reset();
     if (!GetWorld() || IsInCapitolRecruitmentZone(this)) return;
+    const FVector Location = GetActorLocation();
     for (TActorIterator<AEnemySwordsmanAI> It(GetWorld()); It; ++It)
         if (It->IsAlive() && !It->HasEscortMage() &&
-            FVector::Dist2D(GetActorLocation(), It->GetActorLocation()) <= AllyDetectionRadius)
+            FVector::Dist2D(Location, It->GetActorLocation()) <= AllyDetectionRadius)
             AlliesAhead.Add(*It);
 }
 
@@ -1187,22 +1188,29 @@ void AEnemyMageAI::UpdateCombat()
     NextSoloDecisionTime = Now + 1.f;
     FVector CapitolApproach;
     const bool bBlocked = !EnemyCombatNavigation::FindApproach(this, CapitolBuilding, AttackRange, CapitolApproach);
-    TArray<ARICBuilding*> Walls;
+    struct FWallCandidate
+    {
+        ARICBuilding* Wall;
+        float Distance;
+    };
+    TArray<FWallCandidate, TInlineAllocator<16>> Walls;
     for (TActorIterator<ARICBuilding> It(GetWorld()); It; ++It)
     {
         auto* Wall = *It;
         if (!Wall->IsAlive() || Wall->BuildingType != ERICBuildingType::Barrier) continue;
         if (RejectedWalls.Contains(Wall)) continue;
-        if (!bBlocked && (SoloAvoidedWall.Get() == Wall ||
-            GetMageBuildingSurfaceDistance(this, Wall) > WallDetectionRadius)) continue;
-        Walls.Add(Wall);
+        if (!bBlocked && SoloAvoidedWall.Get() == Wall) continue;
+        const float Distance = GetMageBuildingSurfaceDistance(this, Wall);
+        if (!bBlocked && Distance > WallDetectionRadius) continue;
+        Walls.Add({Wall, Distance});
     }
-    Walls.Sort([this](const ARICBuilding& A, const ARICBuilding& B)
+    Walls.Sort([](const FWallCandidate& A, const FWallCandidate& B)
     {
-        return GetMageBuildingSurfaceDistance(this, &A) < GetMageBuildingSurfaceDistance(this, &B);
+        return A.Distance < B.Distance;
     });
-    for (auto* Wall : Walls)
+    for (const FWallCandidate& Candidate : Walls)
     {
+        ARICBuilding* Wall = Candidate.Wall;
         if (!bBlocked && FMath::FRandRange(0.f, 100.f) >= SoloWallAttackChance)
         {
             SoloAvoidedWall = Wall;

@@ -8,7 +8,7 @@
 
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
-#include "EngineUtils.h"
+#include "EnemyBarrierRegistry.h"
 
 namespace ProjectileArcherHelpers
 {
@@ -22,46 +22,10 @@ namespace ProjectileArcherHelpers
             return nullptr;
         }
 
-        AEnemyBarrier* ClosestBarrier = nullptr;
-
-        float ClosestDistanceSq =
-            TNumericLimits<float>::Max();
-
-        for (TActorIterator<AEnemyBarrier> It(
-            Enemy->GetWorld()); It; ++It)
-        {
-            AEnemyBarrier* Barrier = *It;
-
-            if (!IsValid(Barrier))
-            {
-                continue;
-            }
-
-            if (!Barrier->IsBarrierActive())
-            {
-                continue;
-            }
-
-            if (!Barrier->ContainsLocation(
-                Enemy->GetActorLocation()))
-            {
-                continue;
-            }
-
-            const float DistanceSq =
-                FVector::DistSquared(
-                    Barrier->GetActorLocation(),
-                    Enemy->GetActorLocation()
-                );
-
-            if (DistanceSq < ClosestDistanceSq)
-            {
-                ClosestDistanceSq = DistanceSq;
-                ClosestBarrier = Barrier;
-            }
-        }
-
-        return ClosestBarrier;
+        UWorld& World = *Enemy->GetWorld();
+        TArray<AEnemyBarrier*> ActiveBarriers;
+        UEnemyBarrierRegistry::GetActiveBarriers(World, ActiveBarriers);
+        return UEnemyBarrierRegistry::FindProtectingBarrier(World, Enemy->GetActorLocation(), ActiveBarriers);
     }
 
     // ѕолучение множител€ урона по барьеру.

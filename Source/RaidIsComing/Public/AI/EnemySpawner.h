@@ -112,12 +112,6 @@ private:
         AEnemyAI* Companion = nullptr
     ) const;
 
-    bool IsFarEnoughFromEnemies(
-        const FVector& Location,
-        float NewCapsuleRadius,
-        float NewCapsuleHalfHeight
-    ) const;
-
     bool HasPendingEnemies() const;
 
     void CompleteSpawning();

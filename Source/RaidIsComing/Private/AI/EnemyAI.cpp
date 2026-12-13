@@ -1,5 +1,7 @@
 
 #include "AI/EnemyAI.h"
+
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UI/RICOverheadHealthBar.h"
 #include "AI/EnemyBarrier.h"
 
@@ -24,6 +26,8 @@
 
 #include "Engine/World.h"
 #include "TimerManager.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogRICEnemyMovement, Log, All);
 
 // CONSTRUCTOR
 
@@ -253,15 +257,19 @@ void AEnemyAI::ScheduleNavigationRetry()
 
 // MOVE TO TARGET
 
-bool AEnemyAI::FindCapitolLane(const FVector& Goal, FVector& Waypoint, TArray<FVector>* Route)
+bool AEnemyAI::FindCapitolLane(const FVector& Goal, FVector& Waypoint, TArray<FVector>* Route,
+    const UNavigationPath* DirectPath)
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(RIC_FindCapitolLane);
+
     const FString Level = UGameplayStatics::GetCurrentLevelName(this);
     if (bPassedLane || (Level != TEXT("Level_2") && Level != TEXT("Level_3"))) return false;
 
     const FVector Start = GetActorLocation();
     auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
     if (!Nav || !IsValid(Capitol)) return false;
-    auto* Direct = Nav->FindPathToLocationSynchronously(GetWorld(), Start, Goal, this);
+    const UNavigationPath* Direct = DirectPath ? DirectPath :
+        Nav->FindPathToLocationSynchronously(GetWorld(), Start, Goal, this);
     if (!IsValid(Direct) || !Direct->IsValid() || Direct->IsPartial()) return false;
 
     // Use the Capitol center so its attack slot cannot bias the side of the fork.
@@ -336,18 +344,21 @@ bool AEnemyAI::StartCapitolLaneMove(const FVector& Goal)
         [this, Following, Request](FAIRequestID Finished, const FPathFollowingResult& Result)
         {
             if (Finished != Request) return;
-            Following->OnRequestFinished.Remove(LaneFinished);
             if (!Result.IsInterrupted() && IsAlive())
             {
                 bPassedLane = true;
                 GetWorldTimerManager().SetTimerForNextTick(this, &AEnemyAI::MoveToTarget);
             }
+            // Removing this delegate can destroy the lambda and its captures.
+            Following->OnRequestFinished.Remove(LaneFinished);
         });
     return true;
 }
 
 void AEnemyAI::MoveToTarget()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(RIC_MoveToTarget);
+
     if (!IsAlive() || !IsValid(CurrentTarget))
     {
         return;
@@ -455,38 +466,10 @@ void AEnemyAI::MoveToTarget()
         NavigationRetryTimer
     );
 
-    // DIAGNOSTICS
-
-    UE_LOG(LogTemp, Warning,
-        TEXT("========== ENEMY MOVEMENT =========="));
-
-    UE_LOG(LogTemp, Warning,
-        TEXT("[EnemyAI] Enemy: %s"),
-        *GetName());
-
-    UE_LOG(LogTemp, Warning,
-        TEXT("[EnemyAI] Target: %s"),
-        *CurrentTarget->GetName());
-
-    UE_LOG(LogTemp, Warning,
-        TEXT("[EnemyAI] Destination: %s"),
-        *TargetNavLocation.Location.ToString());
-
-    UE_LOG(LogTemp, Warning,
-        TEXT("[EnemyAI] Movement speed: %.2f"),
+    UE_LOG(LogRICEnemyMovement, Verbose,
+        TEXT("%s moving toward %s at %s (speed %.2f)"),
+        *GetName(), *CurrentTarget->GetName(), *TargetNavLocation.Location.ToString(),
         GetCharacterMovement()->MaxWalkSpeed);
-
-    UE_LOG(LogTemp, Warning,
-        TEXT("[EnemyAI] Enemy position: %s"),
-        *GetActorLocation().ToString());
-
-    UE_LOG(LogTemp, Warning,
-        TEXT("[EnemyAI] Capitol position: %s"),
-        *CurrentTarget->GetActorLocation().ToString());
-
-    UE_LOG(LogTemp, Warning,
-        TEXT("[EnemyAI] Navigation destination: %s"),
-        *TargetNavLocation.Location.ToString());
 
     // START MOVEMENT
 
@@ -507,12 +490,12 @@ void AEnemyAI::MoveToTarget()
     switch (Result)
     {
     case EPathFollowingRequestResult::RequestSuccessful:
-        UE_LOG(LogTemp, Warning,
+        UE_LOG(LogRICEnemyMovement, Verbose,
             TEXT("[EnemyAI] Movement started"));
         break;
 
     case EPathFollowingRequestResult::AlreadyAtGoal:
-        UE_LOG(LogTemp, Warning,
+        UE_LOG(LogRICEnemyMovement, Verbose,
             TEXT("[EnemyAI] Already at target"));
         break;
 
@@ -523,9 +506,6 @@ void AEnemyAI::MoveToTarget()
         ScheduleNavigationRetry();
         break;
     }
-
-    UE_LOG(LogTemp, Warning,
-        TEXT("===================================="));
 }
 
 // STOP MOVEMENT

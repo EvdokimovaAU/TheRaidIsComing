@@ -9,6 +9,7 @@ class UTexture2D;
 class UUserWidget;
 class ARICBuilding;
 class AWaveManager;
+struct FStreamableHandle;
 
 UCLASS(ClassGroup = (Custom),
     meta = (BlueprintSpawnableComponent))
@@ -57,6 +58,11 @@ protected:
     FName MainMenuLevelName = NAME_None;
 
 private:
+    UPROPERTY()
+    TSoftClassPtr<UUserWidget> DefaultVictoryWidgetClass;
+
+    TSharedPtr<FStreamableHandle> VictoryWidgetPreload;
+
     UPROPERTY()
     TObjectPtr<UTexture2D> NextLevelTexture;
 

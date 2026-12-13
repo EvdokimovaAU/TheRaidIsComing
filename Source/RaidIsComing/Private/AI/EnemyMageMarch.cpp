@@ -1,4 +1,6 @@
 #include "AI/EnemyMageAI.h"
+
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "AI/EnemySwordsmanAI.h"
 #include "AI/EnemyBarrier.h"
 #include "EnemyCombatNavigation.h"
@@ -85,6 +87,8 @@ float AEnemyMageAI::ProjectOntoEscortRoute(const FVector& Position, float MinPro
 
 bool AEnemyMageAI::BuildEscortRoute()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(RIC_BuildEscortRoute);
+
     if (!EscortRoute.IsEmpty()) return true;
     if (!EnsureMarchAnchor()) return false;
     AEnemyAI* Leader = this;
@@ -97,7 +101,7 @@ bool AEnemyMageAI::BuildEscortRoute()
     if (!IsValid(Path) || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.Num() < 2) return false;
     EscortRoute = Path->PathPoints;
     FVector Waypoint;
-    Leader->FindCapitolLane(Goal, Waypoint, &EscortRoute);
+    Leader->FindCapitolLane(Goal, Waypoint, &EscortRoute, Path);
     EscortRouteDistances = {0.f};
     for (int32 Index = 1; Index < EscortRoute.Num(); ++Index)
         EscortRouteDistances.Add(EscortRouteDistances.Last() + FVector::Dist2D(EscortRoute[Index - 1], EscortRoute[Index]));

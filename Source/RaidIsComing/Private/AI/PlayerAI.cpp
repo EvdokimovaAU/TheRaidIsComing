@@ -1,4 +1,6 @@
 #include "AI/PlayerAI.h"
+
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "AI/EnemyAI.h"
 #include "AI/EnemyTorchbearerAI.h"
 #include "Lighting/DayNightManager.h"
@@ -30,11 +32,16 @@ void APlayerAI::BeginPlay()
 TArray<AEnemyAI*> APlayerAI::FindEnemiesInRadius()
 {
     TArray<AEnemyAI*> Enemies;
+    VisitEnemiesInRadius([&Enemies](AEnemyAI* Enemy) { Enemies.Add(Enemy); });
+    return Enemies;
+}
 
-    if (!GetWorld())
-    {
-        return Enemies;
-    }
+void APlayerAI::VisitEnemiesInRadius(TFunctionRef<void(AEnemyAI*)> VisitEnemy) const
+{
+    TRACE_CPUPROFILER_EVENT_SCOPE(RIC_FindEnemiesInTowerRadius);
+
+    const UWorld* World = GetWorld();
+    if (!World) return;
 
     TArray<FOverlapResult> Results;
 
@@ -44,7 +51,7 @@ TArray<AEnemyAI*> APlayerAI::FindEnemiesInRadius()
     FCollisionQueryParams QueryParams;
     QueryParams.AddIgnoredActor(this);
 
-    GetWorld()->OverlapMultiByObjectType(
+    World->OverlapMultiByObjectType(
         Results,
         GetActorLocation(),
         FQuat::Identity,
@@ -62,11 +69,9 @@ TArray<AEnemyAI*> APlayerAI::FindEnemiesInRadius()
         {
             bool bAlreadySeen;
             Seen.Add(Enemy, &bAlreadySeen);
-            if (!bAlreadySeen) Enemies.Add(Enemy);
+            if (!bAlreadySeen) VisitEnemy(Enemy);
         }
     }
-
-    return Enemies;
 }
 
 // Выбор приоритетной цели
@@ -74,47 +79,30 @@ AEnemyAI* APlayerAI::SelectTarget(
     const TArray<AEnemyAI*>& Enemies)
 {
     AEnemyAI* BestTarget = nullptr;
-
     for (AEnemyAI* Enemy : Enemies)
     {
-        if (!CanTargetEnemy(Enemy))
-        {
-            continue;
-        }
-
-        if (!BestTarget)
-        {
-            BestTarget = Enemy;
-            continue;
-        }
-
-        // Кто дальше продвинулся по маршруту?
-        if (Enemy->RouteProgress > BestTarget->RouteProgress)
-        {
-            BestTarget = Enemy;
-        }
-        // При одинаковом прогрессе выбираем меньший ID
-        else if (
-            FMath::IsNearlyEqual(
-                Enemy->RouteProgress,
-                BestTarget->RouteProgress
-            )
-            && Enemy->ID < BestTarget->ID
-            )
-        {
-            BestTarget = Enemy;
-        }
+        ConsiderTarget(Enemy, BestTarget);
     }
-
     return BestTarget;
 }
 
-// Поиск и сохранение цели
+void APlayerAI::ConsiderTarget(AEnemyAI* Enemy, AEnemyAI*& BestTarget) const
+{
+    if (!CanTargetEnemy(Enemy)) return;
+
+    if (!BestTarget || Enemy->RouteProgress > BestTarget->RouteProgress
+        || (FMath::IsNearlyEqual(Enemy->RouteProgress, BestTarget->RouteProgress)
+            && Enemy->ID < BestTarget->ID))
+    {
+        BestTarget = Enemy;
+    }
+}
+
 void APlayerAI::FindTarget()
 {
-    TArray<AEnemyAI*> Enemies = FindEnemiesInRadius();
-
-    Target = SelectTarget(Enemies);
+    AEnemyAI* BestTarget = nullptr;
+    VisitEnemiesInRadius([this, &BestTarget](AEnemyAI* Enemy) { ConsiderTarget(Enemy, BestTarget); });
+    Target = BestTarget;
 }
 
 // Реакция на смерть цели

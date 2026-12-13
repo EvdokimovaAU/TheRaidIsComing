@@ -45,4 +45,8 @@ protected:
 
 
     virtual void BeginPlay() override;
+
+private:
+    void VisitEnemiesInRadius(TFunctionRef<void(AEnemyAI*)> VisitEnemy) const;
+    void ConsiderTarget(AEnemyAI* Enemy, AEnemyAI*& BestTarget) const;
 };

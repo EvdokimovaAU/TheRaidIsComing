@@ -65,13 +65,20 @@ void URICOverheadHealthBar::Attach(AActor* Owner, FVector WorldAnchor, FIntPoint
         [
             SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 13))
             .ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black)
-            .Text_Lambda([Health, bBarrier]()
+            .Text_Lambda([Bar, Health, bBarrier]()
             {
                 const FVector2D HP = Health.Get();
-                const FText Value = FText::FromString(FString::Printf(TEXT("%d/%d"),
-                    FMath::CeilToInt32(FMath::Clamp(HP.X, 0.0, FMath::Max(0.0, HP.Y))),
-                    FMath::CeilToInt32(FMath::Max(0.0, HP.Y))));
-                return bBarrier ? FText::Format(NSLOCTEXT("Health", "Barrier", "Купол {0}"), Value) : Value;
+                const double MaxHP = FMath::Max(0.0, HP.Y);
+                const FIntPoint DisplayedHP(FMath::CeilToInt32(FMath::Clamp(HP.X, 0.0, MaxHP)),
+                    FMath::CeilToInt32(MaxHP));
+                if (!Bar->CachedDisplayedHP.IsSet() || Bar->CachedDisplayedHP.GetValue() != DisplayedHP)
+                {
+                    const FText Value = FText::FromString(FString::Printf(TEXT("%d/%d"), DisplayedHP.X, DisplayedHP.Y));
+                    Bar->CachedHealthText = bBarrier
+                        ? FText::Format(NSLOCTEXT("Health", "Barrier", "Купол {0}"), Value) : Value;
+                    Bar->CachedDisplayedHP = DisplayedHP;
+                }
+                return Bar->CachedHealthText;
             })
         ]);
     Bar->RegisterComponent();

@@ -1,9 +1,12 @@
 
 #include "AI/MageProjectile.h"
 
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+
 #include "AI/AIBase.h"
 #include "AI/EnemyAI.h"
 #include "AI/EnemyBarrier.h"
+#include "EnemyBarrierRegistry.h"
 #include "AI/GameBalanceManager.h"
 
 #include "Components/SceneComponent.h"
@@ -12,31 +15,6 @@
 
 namespace
 {
-    AEnemyBarrier* FindProtectingBarrier(
-        const FVector& Location, const TArray<AEnemyBarrier*>& ActiveBarriers)
-    {
-        AEnemyBarrier* ClosestBarrier = nullptr;
-        float ClosestDistanceSq = TNumericLimits<float>::Max();
-
-        for (AEnemyBarrier* Barrier : ActiveBarriers)
-        {
-            if (!Barrier->ContainsLocation(Location)) continue;
-
-            const float DistanceSq = FVector::DistSquared(
-                Barrier->GetActorLocation(),
-                Location
-            );
-
-            if (DistanceSq < ClosestDistanceSq)
-            {
-                ClosestDistanceSq = DistanceSq;
-                ClosestBarrier = Barrier;
-            }
-        }
-
-        return ClosestBarrier;
-    }
-
     float GetBarrierDamageMultiplier(
         const UObject* WorldContext)
     {
@@ -201,6 +179,8 @@ void AMageProjectile::HitTarget()
 void AMageProjectile::ApplySplashDamage(
     const FVector& ImpactLocation)
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(RIC_MageSplashDamage);
+
     UWorld* World = GetWorld();
 
     if (!World)
@@ -229,14 +209,13 @@ void AMageProjectile::ApplySplashDamage(
     }
 
     TArray<AEnemyBarrier*> ActiveBarriers;
-    for (TActorIterator<AEnemyBarrier> It(World); It; ++It)
-        if (IsValid(*It) && It->IsBarrierActive()) ActiveBarriers.Add(*It);
+    UEnemyBarrierRegistry::GetActiveBarriers(*World, ActiveBarriers);
 
     for (AEnemyAI* Enemy : Candidates)
     {
         if (!IsValid(Enemy) || !Enemy->IsAlive()) continue;
         EnemiesInRange.Add(Enemy);
-        AEnemyBarrier* Barrier = FindProtectingBarrier(Enemy->GetActorLocation(), ActiveBarriers);
+        AEnemyBarrier* Barrier = UEnemyBarrierRegistry::FindProtectingBarrier(*World, Enemy->GetActorLocation(), ActiveBarriers);
         if (IsValid(Barrier))
         {
             ProtectedEnemies.Add(Enemy);

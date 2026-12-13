@@ -1,6 +1,8 @@
 
 #include "AI/EnemySpawner.h"
 
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+
 #include "AI/WaveManager.h"
 #include "AI/EnemyAI.h"
 #include "AI/EnemyMageAI.h"
@@ -223,69 +225,14 @@ bool AEnemySpawner::HasPendingEnemies() const
     return false;
 }
 
-// CAPSULE DISTANCE CHECK
-
-bool AEnemySpawner::IsFarEnoughFromEnemies(
-    const FVector& Location,
-    float NewCapsuleRadius,
-    float NewCapsuleHalfHeight
-) const
+namespace
 {
-    if (!GetWorld())
+    struct FEnemySpawnCapsule
     {
-        return false;
-    }
-
-    for (TActorIterator<AEnemyAI> It(GetWorld()); It; ++It)
-    {
-        const AEnemyAI* Other = *It;
-
-        if (!IsValid(Other) || !Other->IsAlive())
-        {
-            continue;
-        }
-
-        const UCapsuleComponent* OtherCapsule =
-            Other->GetCapsuleComponent();
-
-        if (!OtherCapsule)
-        {
-            continue;
-        }
-
-        const float OtherRadius =
-            OtherCapsule->GetScaledCapsuleRadius();
-
-        const float OtherHalfHeight =
-            OtherCapsule->GetScaledCapsuleHalfHeight();
-
-        const float RequiredDistance =
-            NewCapsuleRadius +
-            OtherRadius +
-            MinimumSpawnDistance;
-
-        const float VerticalDistance =
-            FMath::Abs(
-                Location.Z -
-                Other->GetActorLocation().Z
-            );
-
-        // Ignore enemies on a sufficiently
-        // different vertical level.
-        if (VerticalDistance >=
-            NewCapsuleHalfHeight + OtherHalfHeight)
-        {
-            continue;
-        }
-
-        if (RequiredDistance > 0.f && FVector::DistSquared2D(Location, Other->GetActorLocation()) <
-            FMath::Square(static_cast<double>(RequiredDistance)))
-        {
-            return false;
-        }
-    }
-
-    return true;
+        FVector Location;
+        float Radius;
+        float HalfHeight;
+    };
 }
 
 // FIND COMPACT SPAWN LOCATION
@@ -297,6 +244,8 @@ bool AEnemySpawner::FindFreeSpawnLocation(
     AEnemyAI* Companion
 ) const
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(RIC_FindFreeSpawnLocation);
+
     if (!GetWorld() || !IsValid(Point) || !EnemyClass)
     {
         return false;
@@ -368,6 +317,23 @@ bool AEnemySpawner::FindFreeSpawnLocation(
         }
     }
 
+    const auto* MageDefault = Cast<AEnemyMageAI>(EnemyDefault);
+    const auto* DomeDefault = MageDefault && MageDefault->BarrierClass
+        ? MageDefault->BarrierClass->GetDefaultObject<AEnemyBarrier>() : nullptr;
+    const float CoverRadius = DomeDefault ? DomeDefault->BarrierRadius : 180.f;
+
+    TArray<FEnemySpawnCapsule, TInlineAllocator<32>> EnemyCapsules;
+    for (TActorIterator<AEnemyAI> It(GetWorld()); It; ++It)
+    {
+        const AEnemyAI* Enemy = *It;
+        if (!IsValid(Enemy) || !Enemy->IsAlive()) continue;
+        if (const UCapsuleComponent* EnemyCapsule = Enemy->GetCapsuleComponent())
+        {
+            EnemyCapsules.Add({Enemy->GetActorLocation(), EnemyCapsule->GetScaledCapsuleRadius(),
+                EnemyCapsule->GetScaledCapsuleHalfHeight()});
+        }
+    }
+
     for (int32 Attempt = 0;
         Attempt < Attempts;
         ++Attempt)
@@ -436,13 +402,16 @@ bool AEnemySpawner::FindFreeSpawnLocation(
             continue;
         }
 
-        if (!IsFarEnoughFromEnemies(
-            SpawnLocation,
-            CapsuleRadius,
-            CapsuleHalfHeight))
+        const bool bTooCloseToEnemy = EnemyCapsules.ContainsByPredicate([&](const FEnemySpawnCapsule& Enemy)
         {
-            continue;
-        }
+            const float VerticalDistance = FMath::Abs(SpawnLocation.Z - Enemy.Location.Z);
+            if (VerticalDistance >= CapsuleHalfHeight + Enemy.HalfHeight) return false;
+
+            const float RequiredDistance = CapsuleRadius + Enemy.Radius + MinimumSpawnDistance;
+            return RequiredDistance > 0.f && FVector::DistSquared2D(SpawnLocation, Enemy.Location)
+                < FMath::Square(static_cast<double>(RequiredDistance));
+        });
+        if (bTooCloseToEnemy) continue;
 
         FCollisionQueryParams QueryParams;
         QueryParams.AddIgnoredActor(this);
@@ -467,10 +436,6 @@ bool AEnemySpawner::FindFreeSpawnLocation(
             // route. A mage in front cannot be overtaken in a narrow lane.
             if (FVector::DotProduct(NavLocation.Location - Companion->GetActorLocation(),
                 CompanionForward) > CapsuleRadius * 0.25f) continue;
-            const auto* MageDefault = Cast<AEnemyMageAI>(EnemyDefault);
-            const auto* DomeDefault = MageDefault && MageDefault->BarrierClass
-                ? MageDefault->BarrierClass->GetDefaultObject<AEnemyBarrier>() : nullptr;
-            const float CoverRadius = DomeDefault ? DomeDefault->BarrierRadius : 180.f;
             auto* Path = NavSys->FindPathToLocationSynchronously(GetWorld(),
                 Companion->GetActorLocation(), NavLocation.Location, Companion);
             if (!IsValid(Path) || !Path->IsValid() || Path->IsPartial() ||

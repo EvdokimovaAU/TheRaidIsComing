@@ -15,6 +15,9 @@ public:
         TAttribute<FVector2D> Health, bool bFriendly, bool bBarrier = false);
 
 private:
+    TOptional<FIntPoint> CachedDisplayedHP;
+    FText CachedHealthText;
+
     UPROPERTY()
     FSlateBrush Frame;
     UPROPERTY()
