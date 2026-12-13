@@ -823,9 +823,10 @@ void ARaidIsComingPlayerController::OpenBuildMenu()
     }
     BuildMenuWidget->OnTowerSelected.AddUniqueDynamic(this, &ThisClass::HandleTowerSelected);
     BuildMenuWidget->OnCancelled.AddUniqueDynamic(this, &ThisClass::HandleMenuCancelled);
-    BuildMenuWidget->RefreshCosts(ArcherTowerClass, MageTowerClass);
     BuildMenuWidget->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
     BuildMenuWidget->AddToViewport(10);
+    // Apply the level prices after the widget constructs its text blocks.
+    BuildMenuWidget->RefreshCosts(ArcherTowerClass, MageTowerClass);
     PositionBuildMenu();
     if (!BuildMenuWidget) return;
     SetGameplayInputMode(true);

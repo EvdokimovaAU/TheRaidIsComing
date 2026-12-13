@@ -42,7 +42,7 @@ ARaidIsComingCharacter::ARaidIsComingCharacter()
 	TopDownCameraComponent->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
 	TopDownCameraComponent->bUsePawnControlRotation = false;
 
-	// Activate ticking in order to update the cursor every frame.
+	// Allow derived Blueprints and native classes to implement their own actor tick.
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = true;
 }
@@ -50,13 +50,9 @@ ARaidIsComingCharacter::ARaidIsComingCharacter()
 void ARaidIsComingCharacter::BeginPlay()
 {
 	Super::BeginPlay();
-
-	// stub
-}
-
-void ARaidIsComingCharacter::Tick(float DeltaSeconds)
-{
-    Super::Tick(DeltaSeconds);
-
-	// stub
+	if (GetParentNativeClass(GetClass()) == StaticClass()
+		&& !GetClass()->IsFunctionImplementedInScript(GET_FUNCTION_NAME_CHECKED(ARaidIsComingCharacter, ReceiveTick)))
+	{
+		SetActorTickEnabled(false);
+	}
 }

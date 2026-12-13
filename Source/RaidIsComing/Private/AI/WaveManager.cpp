@@ -6,6 +6,7 @@
 
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "NavigationSystem.h"
 #include "TimerManager.h"
 
 // CONSTRUCTOR
@@ -20,6 +21,12 @@ AWaveManager::AWaveManager()
 void AWaveManager::BeginPlay()
 {
     Super::BeginPlay();
+
+    if (auto* Navigation = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld()))
+    {
+        // Recast actors serialized in the levels can retain the previous job limit.
+        Navigation->ResetMaxSimultaneousTileGenerationJobsCount();
+    }
 
     UE_LOG(LogTemp, Warning,
         TEXT("[WaveManager] Initialized. Total waves: %d"),

@@ -105,6 +105,12 @@ void AEnemyMageAI::ApplyEnemyBalance()
 void AEnemyMageAI::BeginPlay()
 {
     Super::BeginPlay();
+    if (GetParentNativeClass(GetClass()) == StaticClass()
+        && !GetClass()->IsFunctionImplementedInScript(GET_FUNCTION_NAME_CHECKED(AEnemyMageAI, ReceiveTick)))
+    {
+        SetActorTickEnabled(false);
+    }
+
     RejectedFromPosition = GetActorLocation();
     if (auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld()))
         Nav->OnNavigationGenerationFinishedDelegate.AddDynamic(this, &AEnemyMageAI::OnCombatNavigationChanged);
@@ -138,13 +144,6 @@ void AEnemyMageAI::BeginPlay()
     );
 
     UpdateMovement();
-}
-
-// Escort wall staging: move only to a complete-path NavMesh position.
-void AEnemyMageAI::Tick(float DeltaSeconds)
-{
-    Super::Tick(DeltaSeconds);
-    // Obstacle navigation belongs to BehaviorTimer, never to Tick.
 }
 
 // ALLY SEARCH

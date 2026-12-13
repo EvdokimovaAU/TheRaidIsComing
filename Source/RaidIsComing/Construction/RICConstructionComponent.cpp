@@ -262,6 +262,8 @@ bool URICConstructionComponent::StartPreview(
     Mesh->SetGenerateOverlapEvents(false);
     Mesh->SetCanEverAffectNavigation(false);
     Mesh->SetCastShadow(false);
+    // The placement preview uses a translucent material, which Nanite does not support.
+    Mesh->bDisallowNanite = true;
 
     Mesh->SetStaticMesh(SourceMesh->GetStaticMesh());
 

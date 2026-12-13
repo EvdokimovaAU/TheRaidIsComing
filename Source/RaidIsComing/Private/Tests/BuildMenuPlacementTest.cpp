@@ -60,6 +60,8 @@ bool FRICBuildMenuPlacementTest::RunTest(const FString& Parameters)
         // Позиция для запуска теста без мыши.
         TGuardValue<TOptional<FVector>> PositionGuard(Construction->FixedGroundPosition, TOptional<FVector>(Ground));
         if (!Construction->StartPreview(TowerClass)) return false;
+        TestTrue(TEXT("Translucent placement preview uses the fallback mesh"),
+            Construction->PreviewActor->GetStaticMeshComponent()->IsDisallowNanite());
         FVector Saved;
         if (!Construction->FreezePreview(Saved)) return false;
         TestTrue(TEXT("Ground anchor preserved"), Saved.Equals(Ground, 0.01));
