@@ -1,5 +1,6 @@
 #include "SearchlightZone.h"
 #include "Searchlight.h"
+#include "DayNightManager.h"
 #include "Construction/RICBuildZone.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
@@ -123,7 +124,15 @@ void ASearchlightZone::SetHighlight(bool bSelected, bool bPreview)
     if (bBuilt)
     {
         // Keep the pad pickable even when its visual highlight is hidden.
-        Pad->SetVisibility(bSelected && SelectionMaterial != nullptr);
+        bIsSelected = bSelected;
+
+        ADayNightManager* Cycle = Light->DayNightManager;
+        if (IsValid(Cycle))
+        {
+            Cycle->OnNightStateChanged.AddUniqueDynamic(
+                this, &ASearchlightZone::HandleNightStateChanged);
+        }
+        HandleNightStateChanged(IsValid(Cycle) && Cycle->IsNight());
         if (bSelected && SelectionMaterial) Pad->SetMaterial(0, SelectionMaterial);
         Pad->SetRelativeScale3D(FVector(BaseRadius / 50.f, BaseRadius / 50.f, .01));
         Pad->SetRelativeLocation(FVector(0, 0, 2));
@@ -134,7 +143,10 @@ void ASearchlightZone::SetHighlight(bool bSelected, bool bPreview)
             ? FLinearColor(.05, 2, 4) : FLinearColor(.28, .32, .36));
     Ring->SetVisibility(bPreview);
 }
-
+void ASearchlightZone::HandleNightStateChanged(bool bNight)
+{
+    Pad->SetVisibility(bNight && bIsSelected && SelectionMaterial != nullptr);
+}
 bool ASearchlightZone::Build()
 {
     if (Number < 2 || IsValid(Light) || !LightClass) return false;
