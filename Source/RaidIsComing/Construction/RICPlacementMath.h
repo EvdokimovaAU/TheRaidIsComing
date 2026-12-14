@@ -166,16 +166,28 @@ namespace RICPlacement
 
         // Допустимая область ограничена отрезками и дугами.
         // Проверяем проекции на их границы и точки пересечения.
-        TArray<FBoundary> Boundaries;
+        TArray<FBoundary, TInlineAllocator<20>> Boundaries;
+
+        const auto AddBoundary = [&Boundaries](FBoundary Boundary)
+        {
+            if (!Boundaries.ContainsByPredicate([&Boundary](const FBoundary& Existing)
+                {
+                    return Existing.bCircle == Boundary.bCircle &&
+                        Existing.Vector == Boundary.Vector && Existing.Value == Boundary.Value;
+                }))
+            {
+                Boundaries.Add(Boundary);
+            }
+        };
 
         auto Circle = [&](const V& Center, double Radius)
             {
-                Boundaries.Add(FBoundary{ true, Center, Radius });
+                AddBoundary(FBoundary{ true, Center, Radius });
             };
 
         auto Line = [&](const V& Normal, double Distance)
             {
-                Boundaries.Add(FBoundary{ false, Normal, Distance });
+                AddBoundary(FBoundary{ false, Normal, Distance });
             };
 
         for (const V& C : Corners)

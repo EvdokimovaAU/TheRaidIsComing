@@ -2,6 +2,8 @@
 #include "Lighting/Searchlight.h"
 #include "Lighting/SearchlightCameraOffset.h"
 #include "Lighting/SearchlightZone.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationEditorCommon.h"
@@ -16,6 +18,12 @@ bool FSearchlightZoneTest::RunTest(const FString& Parameters)
     if (!TestNotNull(TEXT("Fixed site"), Site)) return false;
     Site->Number = 4;
     if (!TestTrue(TEXT("Build zone four first"), Site->Build())) return false;
+    const UStaticMesh* TowerMesh = Site->Light->TowerMesh->GetStaticMesh();
+    if (TestNotNull(TEXT("Searchlight tower mesh"), TowerMesh))
+    {
+        TestEqual(TEXT("Searchlight uses the village watchtower"),
+            TowerMesh->GetFName(), FName(TEXT("SM_PROP_watchtower_wood_01")));
+    }
     TestEqual(TEXT("Zone owns number"), Site->Light->ZoneNumber, 4);
     TestFalse(TEXT("Occupied zone"), Site->Build());
     TestFalse(TEXT("Local beam"), Site->Light->bUseCapitolSearchlight);

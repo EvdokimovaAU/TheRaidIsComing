@@ -7,6 +7,7 @@
 #include "WaveManager.generated.h"
 
 class ATargetPoint;
+class AEnemySpawner;
 
 UENUM(BlueprintType)
 enum class ERICLevelPhase : uint8
@@ -22,7 +23,8 @@ enum class EWaveState : uint8
     Waiting    UMETA(DisplayName = "Waiting"),
     Spawning   UMETA(DisplayName = "Spawning"),
     InProgress UMETA(DisplayName = "In Progress"),
-    Completed  UMETA(DisplayName = "Completed")
+    Completed  UMETA(DisplayName = "Completed"),
+    Failed     UMETA(DisplayName = "Failed")
 };
 
 USTRUCT(BlueprintType)
@@ -140,6 +142,10 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Waves")
     void FinishSpawning();
 
+    void FailSpawning();
+    bool ConnectSpawner(AEnemySpawner* Spawner);
+    void DisconnectSpawner(AEnemySpawner* Spawner, bool bLevelIsRunning);
+
     UFUNCTION(BlueprintPure, Category = "Waves")
     int32 GetCurrentWaveNumber() const;
 
@@ -161,6 +167,7 @@ private:
     void GrantWaveCompletionReward();
 
     FTimerHandle NextWaveTimerHandle;
+    TWeakObjectPtr<AEnemySpawner> ConnectedSpawner;
 
     bool bDispatchingWaveEvents = false;
 };

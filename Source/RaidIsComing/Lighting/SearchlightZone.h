@@ -44,6 +44,8 @@ private:
     void HandleNightStateChanged(bool bNight);
     UPROPERTY(Transient)
     TObjectPtr<class UMaterialInterface> SelectionMaterial;
+    UPROPERTY()
+    TObjectPtr<class UStaticMesh> DefaultTowerMesh;
     void PrepareMaterials();
     void RebuildOutline();
     UPROPERTY(VisibleAnywhere, Category="Searchlight|Components")

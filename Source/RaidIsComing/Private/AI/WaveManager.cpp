@@ -2,7 +2,9 @@
 #include "AI/WaveManager.h"
 
 #include "AI/GameBalanceManager.h"
+#include "AI/EnemySpawner.h"
 #include "Construction/RICMoneyComponent.h"
+#include "RaidIsComingPlayerController.h"
 
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -62,7 +64,7 @@ void AWaveManager::StartNextWave()
 void AWaveManager::StartNextWaveInternal()
 {
     if (bDispatchingWaveEvents ||
-        LevelPhase == ERICLevelPhase::Completed)
+        LevelPhase == ERICLevelPhase::Completed || WaveState == EWaveState::Failed)
     {
         return;
     }
@@ -117,6 +119,14 @@ void AWaveManager::StartNextWaveInternal()
     LevelPhase = ERICLevelPhase::Wave;
     WaveState = EWaveState::Spawning;
 
+    if (!ConnectedSpawner.IsValid())
+    {
+        UE_LOG(LogTemp, Error, TEXT("[WaveManager] Cannot start wave %d: no connected enemy spawner"),
+            GetCurrentWaveNumber());
+        FailSpawning();
+        return;
+    }
+
     UE_LOG(LogTemp, Warning,
         TEXT("[WaveManager] Wave %d started. "
             "Swordsmen: %d | Mages: %d | "
@@ -160,7 +170,7 @@ void AWaveManager::NotifyEnemyDied()
     AliveEnemies = FMath::Max(
         0, AliveEnemies - 1);
 
-    UE_LOG(LogTemp, Warning,
+    UE_LOG(LogTemp, Verbose,
         TEXT("[WaveManager] Enemy died. Remaining: %d"),
         AliveEnemies);
 
@@ -185,6 +195,47 @@ void AWaveManager::FinishSpawning()
         AliveEnemies);
 
     CheckWaveCompletion();
+}
+
+bool AWaveManager::ConnectSpawner(AEnemySpawner* Spawner)
+{
+    if (ConnectedSpawner.IsValid() && ConnectedSpawner.Get() != Spawner)
+    {
+        UE_LOG(LogTemp, Error, TEXT("[WaveManager] Multiple enemy spawners connected to %s"), *GetName());
+        return false;
+    }
+    ConnectedSpawner = Spawner;
+    return true;
+}
+
+void AWaveManager::DisconnectSpawner(AEnemySpawner* Spawner, bool bLevelIsRunning)
+{
+    if (!ConnectedSpawner.HasSameIndexAndSerialNumber(TWeakObjectPtr<AEnemySpawner>(Spawner)))
+    {
+        return;
+    }
+    ConnectedSpawner.Reset();
+    if (bLevelIsRunning && (WaveState == EWaveState::Spawning || WaveState == EWaveState::InProgress))
+    {
+        UE_LOG(LogTemp, Error, TEXT("[WaveManager] Enemy spawner removed during wave %d"), GetCurrentWaveNumber());
+        FailSpawning();
+    }
+}
+
+void AWaveManager::FailSpawning()
+{
+    if (WaveState != EWaveState::Spawning && WaveState != EWaveState::InProgress)
+    {
+        return;
+    }
+
+    WaveState = EWaveState::Failed;
+    GetWorldTimerManager().ClearTimer(NextWaveTimerHandle);
+    if (auto* Controller = Cast<ARaidIsComingPlayerController>(GetWorld()->GetFirstPlayerController()))
+    {
+        Controller->OpenPauseMenu(NSLOCTEXT("Waves", "SpawnFailed",
+            "Не удалось продолжить волну. Перезапустите уровень."));
+    }
 }
 
 // WAVE REWARD

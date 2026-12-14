@@ -1,4 +1,5 @@
 #include "UI/RICOverheadHealthBar.h"
+#include "Engine/GameViewportClient.h"
 #include "GameFramework/Actor.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Widgets/Images/SImage.h"
@@ -37,7 +38,7 @@ void URICOverheadHealthBar::Attach(AActor* Owner, FVector WorldAnchor, FIntPoint
     const float LabelWidth = bBarrier ? 125.f : 72.f;
     Bar->SetDrawSize(FVector2D(Size.X + LabelWidth, FMath::Max(20, Size.Y)));
     Bar->SetPivot(FVector2D(Size.X * 0.5f / (Size.X + LabelWidth), bBarrier ? 2.1f : 1.f));
-    Bar->SetSlateWidget(
+    TSharedRef<SWidget> HealthWidget =
         SNew(SHorizontalBox).Visibility_Lambda([Health]()
         {
             return Health.Get().X > 0.0 ? EVisibility::HitTestInvisible : EVisibility::Hidden;
@@ -80,6 +81,40 @@ void URICOverheadHealthBar::Attach(AActor* Owner, FVector WorldAnchor, FIntPoint
                 }
                 return Bar->CachedHealthText;
             })
-        ]);
+        ];
+
+    if (UGameViewportClient* Viewport = bFriendly ? Owner->GetWorld()->GetGameViewport() : nullptr)
+    {
+        Bar->FixedHealthOverlay = SNew(SOverlay).Visibility(EVisibility::HitTestInvisible)
+            + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0, 20, 0, 0)
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0).VAlign(VAlign_Center)
+                [
+                    SNew(STextBlock).Text(NSLOCTEXT("Health", "Capitol", "Капитолий"))
+                    .Font(FCoreStyle::GetDefaultFontStyle("Bold", 13))
+                    .ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black)
+                ]
+                + SHorizontalBox::Slot().AutoWidth()[HealthWidget]
+            ];
+        Viewport->AddViewportWidgetContent(Bar->FixedHealthOverlay.ToSharedRef(), 0);
+    }
+    else
+    {
+        Bar->SetSlateWidget(HealthWidget);
+    }
     Bar->RegisterComponent();
+}
+
+void URICOverheadHealthBar::OnUnregister()
+{
+    if (FixedHealthOverlay.IsValid())
+    {
+        if (UGameViewportClient* Viewport = GetWorld() ? GetWorld()->GetGameViewport() : nullptr)
+        {
+            Viewport->RemoveViewportWidgetContent(FixedHealthOverlay.ToSharedRef());
+        }
+        FixedHealthOverlay.Reset();
+    }
+    Super::OnUnregister();
 }

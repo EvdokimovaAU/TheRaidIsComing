@@ -13,7 +13,7 @@
 #include "Navigation/PathFollowingComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "EngineUtils.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 
 namespace
@@ -23,13 +23,20 @@ bool ProjectMeetingSlot(AEnemyAI* Member, const FVector& Candidate, const FColli
     auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(Member->GetWorld());
     FNavLocation Projected;
     if (!Nav || !Nav->ProjectPointToNavigation(Candidate, Projected, FVector(30.f, 30.f, 180.f)) ||
-        FVector::Dist2D(Candidate, Projected.Location) > 30.f ||
-        !EnemyCombatNavigation::HasCompletePath(Member, Projected.Location)) return false;
+        FVector::DistSquared2D(Candidate, Projected.Location) > FMath::Square(30.f)) return false;
     const auto* Capsule = Member->GetCapsuleComponent();
     const FVector Center = Projected.Location + FVector(0.f, 0.f, Capsule->GetScaledCapsuleHalfHeight() + 2.f);
-    if (Member->GetWorld()->OverlapBlockingTestByChannel(Center, FQuat::Identity, ECC_Pawn,
+    TArray<FOverlapResult> Hits;
+    Member->GetWorld()->OverlapMultiByChannel(Hits, Center, FQuat::Identity, ECC_Pawn,
         FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius(),
-            Capsule->GetScaledCapsuleHalfHeight() - 2.f), Params)) return false;
+            Capsule->GetScaledCapsuleHalfHeight() - 2.f), Params);
+    if (Hits.ContainsByPredicate([](const FOverlapResult& Hit)
+        {
+            return Hit.bBlockingHit && !Cast<AEnemyAI>(Hit.GetActor());
+        }) || !EnemyCombatNavigation::HasCompletePath(Member, Projected.Location))
+    {
+        return false;
+    }
     Out = Projected.Location;
     return true;
 }
@@ -234,7 +241,7 @@ bool AEnemyMageAI::ReserveRecruit(AEnemySwordsmanAI* Ally)
         Ally->GetCapsuleComponent()->GetScaledCapsuleRadius());
     const float Spacing = Radius * 2.f + 12.f;
     FCollisionQueryParams Params(SCENE_QUERY_STAT(EscortMeeting), false);
-    for (TActorIterator<AEnemyAI> It(GetWorld()); It; ++It) Params.AddIgnoredActor(*It);
+    Params.bIgnoreTouches = true;
     for (int32 Attempt = 0; Attempt < 3; ++Attempt)
     {
         const float At = FMath::Min(Progress + Attempt * Spacing, EscortRouteDistances.Last());

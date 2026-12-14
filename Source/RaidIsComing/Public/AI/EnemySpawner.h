@@ -90,6 +90,11 @@ private:
     UFUNCTION()
     void HandleEnemyDied(AEnemyAI* DeadEnemy);
 
+    UFUNCTION()
+    void HandleEnemyEndPlay(AActor* Actor, EEndPlayReason::Type Reason);
+
+    void FailSpawning();
+
     void ApplySpawnBalance();
 
     void SpawnNextEnemy();
@@ -125,6 +130,8 @@ private:
     int32 NextGroupIndex = 0;
 
     float CurrentSpawnInterval = 1.5f;
+
+    double LastSpawnProgressTime = 0.0;
 
     bool bIsSpawning = false;
 };

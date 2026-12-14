@@ -190,36 +190,40 @@ void AMageProjectile::ApplySplashDamage(
 
     // Snapshot of enemies and their protection
     // before any damage is applied.
-    TArray<TWeakObjectPtr<AEnemyAI>> EnemiesInRange;
-
-    TSet<TWeakObjectPtr<AEnemyAI>> ProtectedEnemies;
+    struct FEnemyAtImpact
+    {
+        TWeakObjectPtr<AEnemyAI> Enemy;
+        bool bProtected;
+    };
+    TArray<FEnemyAtImpact, TInlineAllocator<16>> EnemiesInRange;
 
     TSet<TWeakObjectPtr<AEnemyBarrier>> HitBarriers;
-
-    TSet<AEnemyAI*> Candidates;
-    if (auto* DirectTarget = Cast<AEnemyAI>(TargetActor.Get()))
-        Candidates.Add(DirectTarget);
-
-    const double RadiusSq = FMath::Square(static_cast<double>(ProjectileSplashRadius));
-    for (TActorIterator<AEnemyAI> It(World); It; ++It)
-    {
-        AEnemyAI* Enemy = *It;
-        if (IsValid(Enemy) && FVector::DistSquared(ImpactLocation, Enemy->GetActorLocation()) <= RadiusSq)
-            Candidates.Add(Enemy);
-    }
 
     TArray<AEnemyBarrier*> ActiveBarriers;
     UEnemyBarrierRegistry::GetActiveBarriers(*World, ActiveBarriers);
 
-    for (AEnemyAI* Enemy : Candidates)
+    const auto RecordEnemy = [&](AEnemyAI* Enemy)
     {
-        if (!IsValid(Enemy) || !Enemy->IsAlive()) continue;
-        EnemiesInRange.Add(Enemy);
+        if (!IsValid(Enemy) || !Enemy->IsAlive()) return;
         AEnemyBarrier* Barrier = UEnemyBarrierRegistry::FindProtectingBarrier(*World, Enemy->GetActorLocation(), ActiveBarriers);
-        if (IsValid(Barrier))
+        const bool bProtected = IsValid(Barrier);
+        EnemiesInRange.Add({Enemy, bProtected});
+        if (bProtected)
         {
-            ProtectedEnemies.Add(Enemy);
             HitBarriers.Add(Barrier);
+        }
+    };
+
+    AEnemyAI* DirectTarget = Cast<AEnemyAI>(TargetActor.Get());
+    RecordEnemy(DirectTarget);
+    const double RadiusSq = FMath::Square(static_cast<double>(ProjectileSplashRadius));
+    for (TActorIterator<AEnemyAI> It(World); It; ++It)
+    {
+        AEnemyAI* Enemy = *It;
+        if (Enemy != DirectTarget && IsValid(Enemy) &&
+            FVector::DistSquared(ImpactLocation, Enemy->GetActorLocation()) <= RadiusSq)
+        {
+            RecordEnemy(Enemy);
         }
     }
 
@@ -259,10 +263,9 @@ void AMageProjectile::ApplySplashDamage(
     int32 HitEnemiesCount = 0;
     int32 BlockedEnemiesCount = 0;
 
-    for (const TWeakObjectPtr<AEnemyAI>& EnemyPtr
-        : EnemiesInRange)
+    for (const FEnemyAtImpact& Entry : EnemiesInRange)
     {
-        AEnemyAI* Enemy = EnemyPtr.Get();
+        AEnemyAI* Enemy = Entry.Enemy.Get();
 
         if (!IsValid(Enemy) || !Enemy->IsAlive())
         {
@@ -272,7 +275,7 @@ void AMageProjectile::ApplySplashDamage(
         // An enemy protected at the beginning of
         // this explosion cannot take its damage.
         // This remains true if the barrier breaks.
-        if (ProtectedEnemies.Contains(EnemyPtr))
+        if (Entry.bProtected)
         {
             ++BlockedEnemiesCount;
             continue;

@@ -69,7 +69,7 @@ public:
 };
 }
 
-void ARaidIsComingPlayerController::OpenPauseMenu()
+void ARaidIsComingPlayerController::OpenPauseMenu(FText Title)
 {
     UGameViewportClient* Viewport = GetWorld()->GetGameViewport();
     if (!Viewport || PauseMenu.IsValid() || IsPaused() ||
@@ -81,7 +81,9 @@ void ARaidIsComingPlayerController::OpenPauseMenu()
     TSharedRef<SVerticalBox> Items = SNew(SVerticalBox);
     Items->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(0, 0, 0, 16)
     [
-        SNew(STextBlock).Text(NSLOCTEXT("Pause", "Title", "Пауза"))
+        SNew(STextBlock)
+        .Text(Title.IsEmpty() ? NSLOCTEXT("Pause", "Title", "Пауза") : Title)
+        .AutoWrapText(true)
     ];
     auto AddButton = [&Items](FText Label, FOnClicked Action)
     {
@@ -788,6 +790,11 @@ void ARaidIsComingPlayerController::ClearStartAttackButton()
 
 void ARaidIsComingPlayerController::SetGameplayInputMode(bool bAllowUI)
 {
+    if (PauseMenu.IsValid())
+    {
+        return;
+    }
+
     if (bAllowUI)
     {
         FInputModeGameAndUI Mode;

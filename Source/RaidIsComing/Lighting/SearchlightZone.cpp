@@ -23,6 +23,8 @@ ASearchlightZone::ASearchlightZone()
     Pad = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Pad"));
     Pad->SetupAttachment(GetRootComponent());
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Disc(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Tower(TEXT("/Game/Assets/Level/village_pack/StaticMeshes/SM_PROP_watchtower_wood_01.SM_PROP_watchtower_wood_01"));
+    DefaultTowerMesh = Tower.Object;
     Pad->SetStaticMesh(Disc.Object);
     Pad->SetRelativeScale3D(FVector(2.6, 2.6, .08));
     Pad->SetRelativeLocation(FVector(0, 0, 6));
@@ -166,9 +168,14 @@ bool ASearchlightZone::Build()
     NewLight->SpotLight->SetWorldLocation(GetActorLocation() + FVector(0, 0, LampHeight));
     if (!NewLight->TowerMesh->GetStaticMesh())
     {
-        NewLight->TowerMesh->SetStaticMesh(Pad->GetStaticMesh());
-        NewLight->TowerMesh->SetRelativeScale3D(FVector(.55, .55, LampHeight / 100.f));
-        NewLight->TowerMesh->SetRelativeLocation(FVector(0, 0, LampHeight * .5f));
+        NewLight->TowerMesh->SetStaticMesh(DefaultTowerMesh);
+        if (DefaultTowerMesh)
+        {
+            const FBoxSphereBounds MeshBounds = DefaultTowerMesh->GetBounds();
+            const double Scale = LampHeight / FMath::Max(1.0, MeshBounds.BoxExtent.Z * 2.0);
+            NewLight->TowerMesh->SetRelativeScale3D(FVector(Scale));
+            NewLight->TowerMesh->SetRelativeLocation(FVector(0, 0, (MeshBounds.BoxExtent.Z - MeshBounds.Origin.Z) * Scale));
+        }
         NewLight->TowerMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
         NewLight->TowerMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
         NewLight->TowerMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);

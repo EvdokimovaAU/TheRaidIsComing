@@ -79,10 +79,8 @@ void AEnemySpawner::BeginPlay()
         return;
     }
 
-    if (!IsValid(Capitol))
+    if (!WaveManager->ConnectSpawner(this))
     {
-        UE_LOG(LogTemp, Error,
-            TEXT("[EnemySpawner] Capitol not assigned"));
         return;
     }
 
@@ -111,6 +109,7 @@ void AEnemySpawner::HandleWaveStarted(int32 WaveNumber)
         UE_LOG(LogTemp, Error,
             TEXT("[EnemySpawner] Invalid wave index: %d"),
             WaveIndex);
+        FailSpawning();
         return;
     }
 
@@ -121,6 +120,7 @@ void AEnemySpawner::HandleWaveStarted(int32 WaveNumber)
     {
         UE_LOG(LogTemp, Error,
             TEXT("[EnemySpawner] Capitol invalid"));
+        FailSpawning();
         return;
     }
 
@@ -145,6 +145,7 @@ void AEnemySpawner::HandleWaveStarted(int32 WaveNumber)
         {
             UE_LOG(LogTemp, Error,
                 TEXT("[EnemySpawner] Missing spawn point"));
+            FailSpawning();
             return;
         }
 
@@ -152,6 +153,7 @@ void AEnemySpawner::HandleWaveStarted(int32 WaveNumber)
         {
             UE_LOG(LogTemp, Error,
                 TEXT("[EnemySpawner] SwordsmanClass missing"));
+            FailSpawning();
             return;
         }
 
@@ -159,6 +161,7 @@ void AEnemySpawner::HandleWaveStarted(int32 WaveNumber)
         {
             UE_LOG(LogTemp, Error,
                 TEXT("[EnemySpawner] MageClass missing"));
+            FailSpawning();
             return;
         }
 
@@ -166,6 +169,7 @@ void AEnemySpawner::HandleWaveStarted(int32 WaveNumber)
         {
             UE_LOG(LogTemp, Error,
                 TEXT("[EnemySpawner] TorchbearerClass missing"));
+            FailSpawning();
             return;
         }
     }
@@ -201,6 +205,7 @@ void AEnemySpawner::HandleWaveStarted(int32 WaveNumber)
     }
 
     bIsSpawning = true;
+    LastSpawnProgressTime = GetWorld()->GetTimeSeconds();
 
     UE_LOG(LogTemp, Warning,
         TEXT("[EnemySpawner] Wave %d | Active groups: %d"),
@@ -513,13 +518,14 @@ bool AEnemySpawner::SpawnEnemy(
         this,
         &AEnemySpawner::HandleEnemyDied
     );
+    Enemy->OnEndPlay.AddUniqueDynamic(this, &ThisClass::HandleEnemyEndPlay);
 
     WaveManager->RegisterEnemy();
 
     Enemy->SetCapitol(Capitol.Get());
     EnemyCombatNavigation::FaceTarget(Enemy, Capitol.Get());
 
-    UE_LOG(LogTemp, Warning,
+    UE_LOG(LogTemp, Verbose,
         TEXT("[EnemySpawner] Spawned %s at %s | Location: %s"),
         *Enemy->GetName(),
         *Point->GetName(),
@@ -651,6 +657,20 @@ void AEnemySpawner::SpawnNextEnemy()
         return;
     }
 
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (bSpawnSuccessful)
+    {
+        LastSpawnProgressTime = Now;
+    }
+    // Allow a full retry window after the next scheduled spawn becomes due.
+    else if (Now - LastSpawnProgressTime >= CurrentSpawnInterval + 30.0)
+    {
+        UE_LOG(LogTemp, Error, TEXT("[EnemySpawner] Wave %d blocked: no enemies spawned within the retry window"),
+            WaveManager->GetCurrentWaveNumber());
+        FailSpawning();
+        return;
+    }
+
     const float NextDelay =
         bSpawnSuccessful
         ? CurrentSpawnInterval
@@ -658,7 +678,7 @@ void AEnemySpawner::SpawnNextEnemy()
 
     if (!bSpawnSuccessful)
     {
-        UE_LOG(LogTemp, Warning,
+        UE_LOG(LogTemp, Verbose,
             TEXT("[EnemySpawner] Spawn blocked. Retrying"));
     }
 
@@ -677,7 +697,7 @@ void AEnemySpawner::HandleEnemyDied(
     AEnemyAI* DeadEnemy
 )
 {
-    if (!IsValid(DeadEnemy))
+    if (!DeadEnemy)
     {
         return;
     }
@@ -693,13 +713,34 @@ void AEnemySpawner::HandleEnemyDied(
         &AEnemySpawner::HandleEnemyDied
     );
 
-    UE_LOG(LogTemp, Warning,
+    DeadEnemy->OnEndPlay.RemoveDynamic(this, &ThisClass::HandleEnemyEndPlay);
+
+    UE_LOG(LogTemp, Verbose,
         TEXT("[EnemySpawner] Enemy died: %s"),
         *DeadEnemy->GetName());
 
     if (IsValid(WaveManager))
     {
         WaveManager->NotifyEnemyDied();
+    }
+}
+
+void AEnemySpawner::HandleEnemyEndPlay(AActor* Actor, EEndPlayReason::Type Reason)
+{
+    if (Reason == EEndPlayReason::Destroyed || Reason == EEndPlayReason::RemovedFromWorld)
+    {
+        HandleEnemyDied(Cast<AEnemyAI>(Actor));
+    }
+}
+
+void AEnemySpawner::FailSpawning()
+{
+    GetWorldTimerManager().ClearTimer(SpawnTimer);
+    bIsSpawning = false;
+    ActiveGroups.Reset();
+    if (IsValid(WaveManager))
+    {
+        WaveManager->FailSpawning();
     }
 }
 
@@ -746,6 +787,7 @@ void AEnemySpawner::EndPlay(
                 this,
                 &AEnemySpawner::HandleEnemyDied
             );
+            Enemy->OnEndPlay.RemoveDynamic(this, &ThisClass::HandleEnemyEndPlay);
         }
     }
 
@@ -757,6 +799,8 @@ void AEnemySpawner::EndPlay(
             this,
             &AEnemySpawner::HandleWaveStarted
         );
+        WaveManager->DisconnectSpawner(this, EndPlayReason == EEndPlayReason::Destroyed ||
+            EndPlayReason == EEndPlayReason::RemovedFromWorld);
     }
 
     Super::EndPlay(EndPlayReason);

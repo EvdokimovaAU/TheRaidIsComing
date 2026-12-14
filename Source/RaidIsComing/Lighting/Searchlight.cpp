@@ -149,6 +149,19 @@ namespace SearchlightGeometry
     bool Intersects(const FVolume& Box, const FVector& Axis, double CosAngle,
         double SinAngle, double Tolerance)
     {
+        const double AxialDistance = FVector::DotProduct(Box.Center, Axis);
+        const FVector Radial = Box.Center - Axis * AxialDistance;
+        const double RadialDistance = Radial.Size();
+        if (RadialDistance > UE_DOUBLE_SMALL_NUMBER)
+        {
+            // The entire beam lies on the inner side of this tangent plane.
+            const FVector Normal = Radial * (CosAngle / RadialDistance) - Axis * SinAngle;
+            if (FVector::DotProduct(BoxSupport(Box, -Normal), Normal) > Tolerance)
+            {
+                return false;
+            }
+        }
+
         const auto Support = [&](const FVector& Direction)
             {
                 return BoxSupport(Box, Direction) - LightSupport(-Direction, Axis, CosAngle, SinAngle);

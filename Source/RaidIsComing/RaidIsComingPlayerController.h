@@ -28,6 +28,7 @@ class ARaidIsComingPlayerController : public APlayerController
     GENERATED_BODY()
 
 public:
+    void OpenPauseMenu(FText Title = FText::GetEmpty());
     ARaidIsComingPlayerController();
 
 protected:
@@ -120,7 +121,6 @@ private:
     void ShowSearchlightTraining(bool bNight);
 
     TSharedPtr<class SWidget> PauseMenu;
-    void OpenPauseMenu();
     void RemovePauseMenu();
     void ResumeFromPause();
 
