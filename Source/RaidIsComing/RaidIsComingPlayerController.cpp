@@ -7,6 +7,9 @@
 #include "Lighting/SearchlightZone.h"
 #include "Lighting/SearchlightCameraOffset.h"
 #include "Camera/PlayerCameraManager.h"
+#include "GameFramework/GameModeBase.h"
+#include "GameFramework/PlayerStart.h"
+#include "Engine/PlayerStartPIE.h"
 #include "RICLevelTravel.h"
 
 #include "Construction/RICBuilding.h"
@@ -178,6 +181,14 @@ ARaidIsComingPlayerController::ARaidIsComingPlayerController()
 void ARaidIsComingPlayerController::BeginPlay()
 {
     Super::BeginPlay();
+    if (HasAuthority() && UGameplayStatics::GetCurrentLevelName(this) == TEXT("Level_3"))
+    {
+        GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
+        {
+            RecoverLevelThreeCameraPawn();
+        }));
+    }
+
     if (IsLocalPlayerController())
     {
         if (UGameViewportSubsystem* Viewport = UGameViewportSubsystem::Get())
@@ -216,6 +227,34 @@ void ARaidIsComingPlayerController::BeginPlay()
         }
     }
     ConstructionComponent->OnPlacementRejected.AddUniqueDynamic(this, &ThisClass::HandlePlacementRejected);
+}
+
+void ARaidIsComingPlayerController::RecoverLevelThreeCameraPawn()
+{
+    AGameModeBase* GameMode = GetWorld()->GetAuthGameMode();
+    if (GetPawn() || !GameMode)
+    {
+        return;
+    }
+
+    for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It)
+    {
+        const APlayerStart& Start = **It;
+        if (Start.GetLevel() != GetWorld()->PersistentLevel || Start.IsA<APlayerStartPIE>())
+        {
+            continue;
+        }
+
+        // The Capitol walls now enclose the authored start. Keep a clear fallback
+        // behind that start so a rejected spawn cannot leave the view at the origin.
+        const FVector Location = Start.GetActorLocation() - Start.GetActorForwardVector() * 380.0
+            + FVector(0.0, 0.0, 18.0);
+        GameMode->RestartPlayerAtTransform(this, FTransform(Start.GetActorRotation(), Location));
+        if (GetPawn())
+        {
+            return;
+        }
+    }
 }
 
 void ARaidIsComingPlayerController::HandleTrainingWidgetAdded(UWidget* Widget, ULocalPlayer* WidgetPlayer)

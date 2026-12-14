@@ -99,6 +99,7 @@ protected:
     TSubclassOf<URICBuildMenuWidget> BuildMenuWidgetClass;
 
 private:
+    void RecoverLevelThreeCameraPawn();
     TWeakObjectPtr<ASearchlightZone> PreviewLightZone;
     TWeakObjectPtr<USearchlightCameraOffset> LightCameraOffset;
     TSharedPtr<class SWidget> LightBuildMenu;
