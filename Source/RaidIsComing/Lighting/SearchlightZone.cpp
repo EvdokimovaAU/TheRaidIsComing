@@ -23,7 +23,8 @@ ASearchlightZone::ASearchlightZone()
     Pad = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Pad"));
     Pad->SetupAttachment(GetRootComponent());
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Disc(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-    static ConstructorHelpers::FObjectFinder<UStaticMesh> Tower(TEXT("/Game/Assets/Level/village_pack/StaticMeshes/SM_PROP_watchtower_wood_01.SM_PROP_watchtower_wood_01"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Tower(
+        TEXT("/Game/Assets/Buildings/Spotlight.Spotlight"));
     DefaultTowerMesh = Tower.Object;
     Pad->SetStaticMesh(Disc.Object);
     Pad->SetRelativeScale3D(FVector(2.6, 2.6, .08));

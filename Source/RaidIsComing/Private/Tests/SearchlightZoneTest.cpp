@@ -22,7 +22,7 @@ bool FSearchlightZoneTest::RunTest(const FString& Parameters)
     if (TestNotNull(TEXT("Searchlight tower mesh"), TowerMesh))
     {
         TestEqual(TEXT("Searchlight uses the village watchtower"),
-            TowerMesh->GetFName(), FName(TEXT("SM_PROP_watchtower_wood_01")));
+            TowerMesh->GetFName(), FName(TEXT("Spotlight")));
     }
     TestEqual(TEXT("Zone owns number"), Site->Light->ZoneNumber, 4);
     TestFalse(TEXT("Occupied zone"), Site->Build());
