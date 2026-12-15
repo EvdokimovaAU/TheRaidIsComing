@@ -1,5 +1,6 @@
 
 #include "AI/ArcherTowerAI.h"
+#include "RICSoundEffects.h"
 #include "AI/ProjectileArcher.h"
 #include "AI/AIBase.h"
 
@@ -162,6 +163,7 @@ void AArcherTowerAI::Attack()
         return;
     }
 
+    RICSoundEffects::PlayAt(*this, RICSoundEffects::EEffect::ArrowShot);
     Arrow->InitializeProjectile(EnemyTarget, Damage);
 
     const float Distance = FVector::Dist(

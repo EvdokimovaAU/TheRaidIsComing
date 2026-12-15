@@ -69,7 +69,6 @@ AGameBalanceManager::AGameBalanceManager()
     ArcherTower.TargetCheckInterval = 0.2f;
     ArcherTower.ProjectileSpeed = 1000.0f;
     ArcherTower.SplashRadius = 0.0f;
-    ArcherTower.BuildCost = 50;
 
     // MAGE TOWER DEFAULTS
 
@@ -80,7 +79,6 @@ AGameBalanceManager::AGameBalanceManager()
     MageTower.TargetCheckInterval = 0.2f;
     MageTower.ProjectileSpeed = 1000.0f;
     MageTower.SplashRadius = 200.0f;
-    MageTower.BuildCost = 50;
 
     // SPAWNING DEFAULTS
 

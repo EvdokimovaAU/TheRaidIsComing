@@ -1,5 +1,6 @@
 ﻿
 #include "AI/EnemySwordsmanAI.h"
+#include "RICSoundEffects.h"
 
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "AI/EnemyMageAI.h"
@@ -1112,6 +1113,7 @@ void AEnemySwordsmanAI::AttackWall()
         UDamageType::StaticClass()
     );
 
+    RICSoundEffects::PlayAt(*Wall, RICSoundEffects::EEffect::BlowAgainstTree);
     Wall->TakeDamage(
         WallDamage,
         DamageEvent,

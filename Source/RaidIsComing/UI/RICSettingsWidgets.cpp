@@ -77,8 +77,12 @@ void URICGraphicsSettingsWidget::NativeConstruct()
                 {
                     Settings->SetOverallScalabilityLevel(Quality->GetValue());
                 }
-                Settings->SetFullscreenMode(Fullscreen->IsChecked()
-                    ? EWindowMode::WindowedFullscreen : EWindowMode::Windowed);
+                const bool bWasFullscreen = Settings->GetFullscreenMode() != EWindowMode::Windowed;
+                if (Fullscreen->IsChecked() != bWasFullscreen)
+                {
+                    Settings->SetFullscreenMode(Fullscreen->IsChecked()
+                        ? EWindowMode::WindowedFullscreen : EWindowMode::Windowed);
+                }
                 Settings->ApplySettings(false);
                 Settings->ConfirmVideoMode();
                 Settings->SaveSettings();

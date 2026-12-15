@@ -1,5 +1,6 @@
 
 #include "RICBuilding.h"
+#include "RICSoundEffects.h"
 #include "UI/RICOverheadHealthBar.h"
 
 #include "AI/GameBalanceManager.h"
@@ -44,22 +45,18 @@ bool ARICBuilding::IsDestructible() const
         BuildingType == ERICBuildingType::Capitol;
 }
 
-int32 ARICBuilding::GetConstructionCost(const UObject* WorldContext) const
+int32 ARICBuilding::GetConstructionCost() const
 {
-    if (const AGameBalanceManager* Balance = AGameBalanceManager::GetBalanceManager(WorldContext))
+    // These tower prices are printed on the build-menu artwork.
+    switch (BuildingType)
     {
-        switch (BuildingType)
-        {
-        case ERICBuildingType::ArcherTower:
-            return FMath::Max(0, Balance->ArcherTower.BuildCost);
-        case ERICBuildingType::MageTower:
-            return FMath::Max(0, Balance->MageTower.BuildCost);
-        default:
-            break;
-        }
+    case ERICBuildingType::ArcherTower:
+        return 150;
+    case ERICBuildingType::MageTower:
+        return 200;
+    default:
+        return ConstructionCost;
     }
-
-    return ConstructionCost;
 }
 
 bool ARICBuilding::IsAlive() const
@@ -176,6 +173,15 @@ float ARICBuilding::TakeDamage(
         0.0f,
         CurrentHP - AppliedDamage
     );
+
+    if (BuildingType == ERICBuildingType::Capitol)
+    {
+        RICSoundEffects::PlayAt(*this, RICSoundEffects::EEffect::StrikeOnTheCapitol);
+    }
+    else if (BuildingType == ERICBuildingType::Barrier && CurrentHP <= 0.0f)
+    {
+        RICSoundEffects::PlayAt(*this, RICSoundEffects::EEffect::BreakingBarrier);
+    }
 
     Super::TakeDamage(
         AppliedDamage,

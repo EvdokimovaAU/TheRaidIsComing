@@ -1,5 +1,6 @@
 
 #include "AI/EnemyMageAI.h"
+#include "RICSoundEffects.h"
 #include "EnemyCombatNavigation.h"
 #include "Components/CapsuleComponent.h"
 #include "AI/EnemyBarrier.h"
@@ -815,6 +816,7 @@ void AEnemyMageAI::PerformAttack()
 
     FDamageEvent DamageEvent(UDamageType::StaticClass());
 
+    RICSoundEffects::PlayAt(*Building, RICSoundEffects::EEffect::MageStrike);
     Building->TakeDamage(
         Damage,
         DamageEvent,

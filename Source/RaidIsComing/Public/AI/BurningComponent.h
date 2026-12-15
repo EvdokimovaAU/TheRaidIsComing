@@ -5,6 +5,7 @@
 #include "Components/ActorComponent.h"
 #include "BurningComponent.generated.h"
 
+class UAudioComponent;
 class UNiagaraSystem;
 class UNiagaraComponent;
 
@@ -53,6 +54,7 @@ private:
     UPROPERTY(Transient)
     TObjectPtr<UNiagaraComponent> ActiveFire = nullptr;
 
+    TWeakObjectPtr<UAudioComponent> FireAudio;
     FTimerHandle DamageTimer;
     FTimerHandle DurationTimer;
 

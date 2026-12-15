@@ -5,8 +5,6 @@
 #include "RICBuildMenuWidget.generated.h"
 
 class UButton;
-class UTextBlock;
-class ARICBuilding;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FRICBuildMenuSelection, bool, bMageTower);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FRICBuildMenuCancelled);
@@ -16,7 +14,7 @@ class RAIDISCOMING_API URICBuildMenuWidget : public UUserWidget
 {
     GENERATED_BODY()
 public:
-    void RefreshCosts(TSubclassOf<ARICBuilding> ArcherClass, TSubclassOf<ARICBuilding> MageClass);
+    void SetAvailableTowers(bool bHasArcherTower, bool bHasMageTower);
     FBox2D GetMenuBounds(const FVector2D& LayoutSize) const;
     FRICBuildMenuSelection OnTowerSelected;
     FRICBuildMenuCancelled OnCancelled;
@@ -30,11 +28,6 @@ private:
     TObjectPtr<UButton> Button_ArcherTower;
     UPROPERTY(meta = (BindWidget))
     TObjectPtr<UButton> Button_MageTower;
-    UPROPERTY(meta = (BindWidget))
-    TObjectPtr<UTextBlock> Text_ArcherTower;
-    UPROPERTY(meta = (BindWidget))
-    TObjectPtr<UTextBlock> Text_MageTower;
-
     UFUNCTION()
     void SelectArcher();
     UFUNCTION()

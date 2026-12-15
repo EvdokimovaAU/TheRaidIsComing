@@ -1,8 +1,10 @@
 
 #include "AI/BurningComponent.h"
+#include "RICSoundEffects.h"
 
 #include "Construction/RICBuilding.h"
 
+#include "Components/AudioComponent.h"
 #include "NiagaraComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "NiagaraFunctionLibrary.h"
@@ -33,6 +35,12 @@ bool UBurningComponent::Ignite(AActor* InstigatorActor)
 
     bBurning = true;
     FireInstigator = InstigatorActor;
+
+    RICSoundEffects::PlayAt(*Building, RICSoundEffects::EEffect::SettingFire);
+    if (Building->BuildingType == ERICBuildingType::Barrier && Building->BuildingMesh)
+    {
+        FireAudio = RICSoundEffects::StartFireLoop(*Building->BuildingMesh);
+    }
 
     // Spawn Niagara fire on the building.
     if (FireEffect && Building->BuildingMesh && GetWorld()->GetNetMode() != NM_DedicatedServer)
@@ -133,6 +141,11 @@ void UBurningComponent::Extinguish()
     }
 
     ActiveFire = nullptr;
+    if (UAudioComponent* Audio = FireAudio.Get())
+    {
+        Audio->FadeOut(0.15f, 0.0f);
+    }
+    FireAudio.Reset();
     FireInstigator.Reset();
 
     UE_LOG(LogTemp, Log,

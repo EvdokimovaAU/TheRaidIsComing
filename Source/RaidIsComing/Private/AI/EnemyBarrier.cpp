@@ -1,5 +1,6 @@
 
 #include "AI/EnemyBarrier.h"
+#include "RICSoundEffects.h"
 #include "EnemyBarrierRegistry.h"
 #include "Engine/World.h"
 
@@ -107,6 +108,10 @@ void AEnemyBarrier::ActivateBarrier(
     }
 
     SphereVisual->SetVisibility(bActive);
+    if (bActive)
+    {
+        RICSoundEffects::PlayAt(*this, RICSoundEffects::EEffect::CreatingBarrier);
+    }
 
     if (bActive && InDuration > 0.0f)
     {
@@ -141,7 +146,12 @@ float AEnemyBarrier::AbsorbDamage(
 
     if (CurrentBarrierHP <= 0.0f)
     {
+        RICSoundEffects::PlayAt(*this, RICSoundEffects::EEffect::BreakingBarrier);
         RemoveBarrier();
+    }
+    else
+    {
+        RICSoundEffects::PlayAt(*this, RICSoundEffects::EEffect::HitBarrier);
     }
 
     return DamageAmount - AbsorbedDamage;
@@ -153,7 +163,10 @@ void AEnemyBarrier::RemoveBarrier()
 {
     GetWorldTimerManager().ClearTimer(
         ExpirationTimer);
-
+    if (bActive && CurrentBarrierHP > 0.0f)
+    {
+        RICSoundEffects::PlayAt(*this, RICSoundEffects::EEffect::BarrierOff);
+    }
     bActive = false;
     CurrentBarrierHP = 0.0f;
     if (auto* Registry = GetWorld()->GetSubsystem<UEnemyBarrierRegistry>())

@@ -172,9 +172,6 @@ struct FTowerBalanceSettings
         Category = "Projectile", meta = (ClampMin = "0.0"))
     float SplashRadius = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite,
-        Category = "Economy", meta = (ClampMin = "0"))
-    int32 BuildCost = 50;
 };
 
 // SPAWNING

@@ -1,4 +1,5 @@
 #include "SearchlightZone.h"
+#include "RICSoundEffects.h"
 #include "Searchlight.h"
 #include "DayNightManager.h"
 #include "Construction/RICBuildZone.h"
@@ -185,5 +186,6 @@ bool ASearchlightZone::Build()
     const FBoxSphereBounds Bounds = NewLight->TowerMesh->Bounds;
     BaseRadius = FMath::Max(BaseRadius, float(Bounds.BoxExtent.Size2D()) * 1.25f);
     Light = NewLight;
+    RICSoundEffects::PlayAt(*NewLight, RICSoundEffects::EEffect::Construction);
     return true;
 }

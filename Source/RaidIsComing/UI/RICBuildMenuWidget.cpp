@@ -1,10 +1,8 @@
 #include "RICBuildMenuWidget.h"
 #include "Components/Button.h"
-#include "Components/TextBlock.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
 #include "Layout/ArrangedChildren.h"
-#include "Construction/RICBuilding.h"
 #include "InputCoreTypes.h"
 
 void URICBuildMenuWidget::NativeOnInitialized()
@@ -20,17 +18,10 @@ void URICBuildMenuWidget::NativeOnInitialized()
     }
 }
 
-void URICBuildMenuWidget::RefreshCosts(
-    TSubclassOf<ARICBuilding> ArcherClass, TSubclassOf<ARICBuilding> MageClass)
+void URICBuildMenuWidget::SetAvailableTowers(bool bHasArcherTower, bool bHasMageTower)
 {
-    const ARICBuilding* Archer = ArcherClass.GetDefaultObject();
-    const ARICBuilding* Mage = MageClass.GetDefaultObject();
-    if (Text_ArcherTower)
-        Text_ArcherTower->SetText(Archer ? FText::AsNumber(Archer->GetConstructionCost(this)) : FText::GetEmpty());
-    if (Text_MageTower)
-        Text_MageTower->SetText(Mage ? FText::AsNumber(Mage->GetConstructionCost(this)) : FText::GetEmpty());
-    if (Button_ArcherTower) Button_ArcherTower->SetIsEnabled(Archer != nullptr);
-    if (Button_MageTower) Button_MageTower->SetIsEnabled(Mage != nullptr);
+    if (Button_ArcherTower) Button_ArcherTower->SetIsEnabled(bHasArcherTower);
+    if (Button_MageTower) Button_MageTower->SetIsEnabled(bHasMageTower);
 }
 
 FBox2D URICBuildMenuWidget::GetMenuBounds(const FVector2D& LayoutSize) const

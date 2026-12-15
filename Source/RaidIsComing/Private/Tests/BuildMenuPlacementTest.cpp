@@ -2,7 +2,6 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "Tests/AutomationEditorCommon.h"
-#include "AI/GameBalanceManager.h"
 #include "Construction/RICConstructionComponent.h"
 #include "Construction/RICBuilding.h"
 #include "Construction/RICBuildZone.h"
@@ -47,6 +46,7 @@ bool FRICBuildMenuPlacementTest::RunTest(const FString& Parameters)
         Defaults->ConstructionCost = PreviousCost;
     };
     Defaults->ConstructionCost = 73;
+    TestEqual(TEXT("Archer uses the shared price printed on the menu"), Defaults->GetConstructionCost(), 150);
     Zone->HalfSize = FVector2D(10000.0, 10000.0);
     ARICBuildZone* OtherZone = World->SpawnActor<ARICBuildZone>(
         FVector(50000.0, 0.0, 0.0), FRotator::ZeroRotator);
@@ -75,7 +75,7 @@ bool FRICBuildMenuPlacementTest::RunTest(const FString& Parameters)
     Construction->TickComponent(0.016f, LEVELTICK_All, nullptr);
     TestTrue(TEXT("Tick cannot reveal frozen preview"), Construction->PreviewActor->IsHidden());
     TestTrue(TEXT("Place via existing pipeline"), Construction->TryPlaceAt(TowerClass, Ground));
-    TestEqual(TEXT("Exactly one payment"), Money->CurrentMoney, 927);
+    TestEqual(TEXT("Exactly one payment"), Money->CurrentMoney, 850);
     int32 Count = 0;
     for (TActorIterator<ARICBuilding> It(World); It; ++It)
     {
@@ -85,11 +85,11 @@ bool FRICBuildMenuPlacementTest::RunTest(const FString& Parameters)
     }
     TestEqual(TEXT("Exactly one building"), Count, 1);
     TestFalse(TEXT("Duplicate selection rejected"), Construction->TryPlaceAt(TowerClass, Ground));
-    TestEqual(TEXT("Duplicate does not charge"), Money->CurrentMoney, 927);
+    TestEqual(TEXT("Duplicate does not charge"), Money->CurrentMoney, 850);
 
     TestTrue(TEXT("Select occupied position"), BeginFrozenSelection());
     TestFalse(TEXT("Existing overlap check rejects"), Construction->TryPlaceAt(TowerClass, Ground));
-    TestEqual(TEXT("Overlap does not charge"), Money->CurrentMoney, 927);
+    TestEqual(TEXT("Overlap does not charge"), Money->CurrentMoney, 850);
     for (TActorIterator<ARICBuilding> It(World); It; ++It) It->Destroy();
 
     Money->CurrentMoney = 0;
@@ -122,17 +122,12 @@ bool FRICBuildMenuPlacementTest::RunTest(const FString& Parameters)
     UClass* MageClass = LoadClass<ARICBuilding>(nullptr,
         TEXT("/Game/Blueprints/Buildings/BP_MageTower.BP_MageTower_C"));
     if (!TestNotNull(TEXT("Existing mage Blueprint"), MageClass)) return false;
-    AGameBalanceManager* Balance = World->SpawnActor<AGameBalanceManager>();
-    if (!TestNotNull(TEXT("Level balance manager"), Balance)) return false;
-    Balance->ArcherTower.BuildCost = 81;
-    Balance->MageTower.BuildCost = 142;
-    TestEqual(TEXT("Archer resolves the level price"), Defaults->GetConstructionCost(World), 81);
-    const int32 MageCost = Balance->MageTower.BuildCost;
-    TestEqual(TEXT("Mage resolves the level price"), MageClass->GetDefaultObject<ARICBuilding>()->GetConstructionCost(World),
+    constexpr int32 MageCost = 200;
+    TestEqual(TEXT("Mage uses the shared price printed on the menu"), MageClass->GetDefaultObject<ARICBuilding>()->GetConstructionCost(),
         MageCost);
     Money->CurrentMoney = MageCost - 1;
-    if (!TestTrue(TEXT("Freeze selection before checking level price"), BeginFrozenSelection())) return false;
-    TestFalse(TEXT("Affordability uses the level price"), Construction->TryPlaceAt(MageClass, Ground));
+    if (!TestTrue(TEXT("Freeze selection before checking tower price"), BeginFrozenSelection())) return false;
+    TestFalse(TEXT("Affordability uses the shared price"), Construction->TryPlaceAt(MageClass, Ground));
     TestEqual(TEXT("Rejected placement does not charge"), Money->CurrentMoney, MageCost - 1);
     Money->CurrentMoney = FMath::Max(1000, MageCost);
     const int32 BeforeMage = Money->CurrentMoney;

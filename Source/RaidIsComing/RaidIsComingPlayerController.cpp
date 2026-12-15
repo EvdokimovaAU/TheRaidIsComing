@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "RaidIsComingPlayerController.h"
+#include "RICSoundEffects.h"
 #include "AI/WaveManager.h"
 #include "Lighting/DayNightManager.h"
 #include "Lighting/Searchlight.h"
@@ -88,12 +89,16 @@ void ARaidIsComingPlayerController::OpenPauseMenu(FText Title)
         .Text(Title.IsEmpty() ? NSLOCTEXT("Pause", "Title", "Пауза") : Title)
         .AutoWrapText(true)
     ];
-    auto AddButton = [&Items](FText Label, FOnClicked Action)
+    auto AddButton = [this, &Items](FText Label, FOnClicked Action)
     {
         Items->AddSlot().AutoHeight().Padding(0, 4)
         [
             SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(16, 8))
-            .Text(Label).OnClicked(Action)
+            .Text(Label).OnClicked(FOnClicked::CreateWeakLambda(this, [this, Action]()
+            {
+                RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::Click);
+                return Action.Execute();
+            }))
         ];
     };
     AddButton(NSLOCTEXT("Pause", "Restart", "Перезапустить уровень"), FOnClicked::CreateWeakLambda(this, [this]()
@@ -332,6 +337,10 @@ void ARaidIsComingPlayerController::OnConstructionClick()
             bBarrierPreview = false;
             ConstructionComponent->SetPreviewHighlightTarget(nullptr);
         }
+        else
+        {
+            RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::Error);
+        }
 
         return;
     }
@@ -537,6 +546,10 @@ void ARaidIsComingPlayerController::OnMouseInputStarted()
             StartBarrierPreview();
             if (bConstructionModeActive)
             {
+                if (ConstructionComponent->HasValidZonePosition())
+                {
+                    RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::GreenZone);
+                }
                 return;
             }
             bBarrierPreview = false;
@@ -796,6 +809,7 @@ void ARaidIsComingPlayerController::RegisterStartAttackButton(URICStartAttackBut
 
 void ARaidIsComingPlayerController::HandleStartAttackClicked()
 {
+    RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::Click);
     if (AWaveManager* Manager = StartAttackWaveManager.Get())
     {
         Manager->StartNextWave();
@@ -867,12 +881,12 @@ void ARaidIsComingPlayerController::OpenBuildMenu()
         StartArcherTowerPreview();
         return;
     }
+    RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::GreenZone);
     BuildMenuWidget->OnTowerSelected.AddUniqueDynamic(this, &ThisClass::HandleTowerSelected);
     BuildMenuWidget->OnCancelled.AddUniqueDynamic(this, &ThisClass::HandleMenuCancelled);
     BuildMenuWidget->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
     BuildMenuWidget->AddToViewport(10);
-    // Apply the level prices after the widget constructs its text blocks.
-    BuildMenuWidget->RefreshCosts(ArcherTowerClass, MageTowerClass);
+    BuildMenuWidget->SetAvailableTowers(ArcherTowerClass != nullptr, MageTowerClass != nullptr);
     PositionBuildMenu();
     if (!BuildMenuWidget) return;
     SetGameplayInputMode(true);
@@ -997,10 +1011,12 @@ void ARaidIsComingPlayerController::OpenLightMenu(ASearchlightZone* Zone)
             .Text(FText::Format(NSLOCTEXT("Searchlight","Build","Построить прожектор №{0}"), FText::AsNumber(Zone->Number)))
             .OnClicked(FOnClicked::CreateWeakLambda(this, [this]()
             {
+                RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::Click);
                 auto* Site = PreviewLightZone.Get();
                 if (Site && Site->Build()) SelectLight(Site);
                 else
                 {
+                    RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::Error);
                     CloseLightMenu();
                     HandlePlacementRejected(NSLOCTEXT("Searchlight","InvalidSite","Проверьте номер зоны и класс прожектора."));
                 }

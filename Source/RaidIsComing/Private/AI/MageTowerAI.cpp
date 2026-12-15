@@ -1,5 +1,6 @@
 
 #include "AI/MageTowerAI.h"
+#include "RICSoundEffects.h"
 #include "AI/MageProjectile.h"
 #include "AI/AIBase.h"
 
@@ -166,6 +167,7 @@ void AMageTowerAI::Attack()
         return;
     }
 
+    RICSoundEffects::PlayAt(*this, RICSoundEffects::EEffect::BallLightning);
     Projectile->InitializeProjectile(
         EnemyTarget,
         Damage,

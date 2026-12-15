@@ -30,7 +30,7 @@ public:
     UFUNCTION(BlueprintPure, Category = "Building|Health")
     bool IsDestructible() const;
 
-    int32 GetConstructionCost(const UObject* WorldContext) const;
+    int32 GetConstructionCost() const;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Building")
     TObjectPtr<UStaticMeshComponent> BuildingMesh;
@@ -42,7 +42,7 @@ public:
         EditDefaultsOnly,
         BlueprintReadOnly,
         Category = "Construction",
-        meta = (ClampMin = "0")
+        meta = (ClampMin = "0", ToolTip = "Construction cost for buildings other than archer and mage towers.")
     )
     int32 ConstructionCost = 100;
 

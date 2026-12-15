@@ -1,4 +1,5 @@
 #include "RICConstructionComponent.h"
+#include "RICSoundEffects.h"
 
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
@@ -752,6 +753,7 @@ bool URICConstructionComponent::TryPlaceAt(
 
 bool URICConstructionComponent::RejectPlacement(const FText& Reason)
 {
+    RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::Error);
     OnPlacementRejected.Broadcast(Reason);
     return false;
 }
@@ -789,7 +791,7 @@ bool URICConstructionComponent::TryPlacePreview()
             return false;
         }
 
-        const int32 Cost = Defaults->GetConstructionCost(this);
+        const int32 Cost = Defaults->GetConstructionCost();
         if (!Money->CanAfford(Cost))
         {
             UE_LOG(LogTemp, Warning,
@@ -894,6 +896,11 @@ bool URICConstructionComponent::TryPlacePreview()
             *Barrier->GetName(), *Passage->PassageId.ToString(),
             Cost, Money->CurrentMoney);
 
+        RICSoundEffects::PlayAt(*Barrier, RICSoundEffects::EEffect::Construction);
+        if (Cost > 0)
+        {
+            RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::PaymentForConstruction);
+        }
         CancelPreview();
         return true;
     }
@@ -927,7 +934,7 @@ bool URICConstructionComponent::TryPlacePreview()
         return RejectPlacement(NSLOCTEXT("Construction", "Rejected1", "Building class or money component is missing."));
     }
 
-    const int32 Cost = BuildingDefaults->GetConstructionCost(this);
+    const int32 Cost = BuildingDefaults->GetConstructionCost();
 
     if (!Money->CanAfford(Cost))
     {
@@ -1109,6 +1116,11 @@ bool URICConstructionComponent::TryPlacePreview()
         TEXT("Building placed: %s"),
         *NewBuilding->GetName());
 
+    RICSoundEffects::PlayAt(*NewBuilding, RICSoundEffects::EEffect::Construction);
+    if (Cost > 0)
+    {
+        RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::PaymentForConstruction);
+    }
     CancelPreview();
 
     return true;
