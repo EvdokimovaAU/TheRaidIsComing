@@ -19,5 +19,5 @@ protected:
 
 private:
     UPROPERTY()
-    TObjectPtr<USoundBase> MenuMusic;
+    TObjectPtr<USoundBase> BackgroundMusic;
 };

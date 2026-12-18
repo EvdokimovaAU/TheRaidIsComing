@@ -16,7 +16,4 @@ UCLASS()
 class URICGraphicsSettingsWidget : public UUserWidget
 {
     GENERATED_BODY()
-
-protected:
-    virtual void NativeConstruct() override;
 };

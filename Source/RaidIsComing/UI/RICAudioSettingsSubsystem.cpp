@@ -41,8 +41,8 @@ namespace
 
 URICAudioSettingsSubsystem::URICAudioSettingsSubsystem()
 {
-    static ConstructorHelpers::FObjectFinder<USoundBase> MenuTrack(TEXT("/Game/UI/MainMenu/Test2.Test2"));
-    MenuMusic = MenuTrack.Object;
+    static ConstructorHelpers::FObjectFinder<USoundBase> Track(TEXT("/Game/UI/MainMenu/Test2.Test2"));
+    BackgroundMusic = Track.Object;
 }
 
 bool URICAudioSettingsSubsystem::DoesSupportWorldType(EWorldType::Type WorldType) const
@@ -78,8 +78,9 @@ void URICAudioSettingsSubsystem::OnWorldBeginPlay(UWorld& World)
         }
     }
 
-    if (MenuMusic && UGameplayStatics::GetCurrentLevelName(&World) == TEXT("Main_Menu"))
+    if (BackgroundMusic)
     {
-        UGameplayStatics::SpawnSound2D(&World, MenuMusic, 0.5f);
+        const bool bInMainMenu = UGameplayStatics::GetCurrentLevelName(&World) == TEXT("Main_Menu");
+        UGameplayStatics::SpawnSound2D(&World, BackgroundMusic, bInMainMenu ? 0.5f : 0.3f);
     }
 }
