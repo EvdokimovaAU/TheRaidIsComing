@@ -94,11 +94,19 @@ bool FEnemyEscortObstacleTest::RunTest(const FString& Parameters)
 
     // A joined ally may be waiting because of the preceding cast. It must not
     // deadlock the group approach, which takes over the waiting state.
-    First->WaitForMage(Mage);
-    if (!TestTrue(TEXT("Group plan commits"), Mage->BeginObstacleAction(Wall))) return false;
-    TestEqual(TEXT("One reserved attack position per member"), Mage->ObstacleSlots.Num(), 3);
-    TestFalse(TEXT("Joined waiting state cleared on approach"), First->IsWaitingForMage());
+    Second->WaitForMage(Mage);
+    Second->OnObstacleDetected(Wall);
+    TestFalse(TEXT("Only the leader proposes an escort target"), Second->IsAttackingWall());
     const float InitialHP = Wall->CurrentHP;
+    First->OnObstacleDetected(Wall);
+    if (!TestTrue(TEXT("Leader proposes the detected wall"), First->TargetWall.Get() == Wall)) return false;
+    TestFalse(TEXT("Leader proposal cannot authorize damage"), First->IsEscortWallAttackAuthorized());
+    First->AttackWall();
+    TestEqual(TEXT("Proposal alone leaves the wall untouched"), Wall->CurrentHP, InitialHP);
+    Mage->UpdateCombat();
+    if (!TestTrue(TEXT("Mage commits the proposed wall"), Mage->EscortStagingWall.Get() == Wall)) return false;
+    TestEqual(TEXT("One reserved attack position per member"), Mage->ObstacleSlots.Num(), 3);
+    TestFalse(TEXT("Joined waiting state cleared on approach"), Second->IsWaitingForMage());
     First->AttackWall();
     TestEqual(TEXT("No damage before group authorization"), Wall->CurrentHP, InitialHP);
 
