@@ -136,7 +136,6 @@ bool AEnemySwordsmanAI::TryAssignEscortMage(AActor* Mage)
         !IsValid(Mage) ||
         bAttackingWall ||
         bApproachingWall ||
-        bAvoidingWall ||
         bAttackingCapitol)
     {
         return false;
@@ -215,7 +214,6 @@ void AEnemySwordsmanAI::WaitForMage(AActor* Mage)
 
     if (bAttackingWall ||
         bApproachingWall ||
-        bAvoidingWall ||
         bAttackingCapitol)
     {
         return;
@@ -318,8 +316,7 @@ bool AEnemySwordsmanAI::IsWaitingForMage() const
 bool AEnemySwordsmanAI::IsAttackingWall() const
 {
     return bAttackingWall ||
-        bApproachingWall ||
-        bAvoidingWall;
+        bApproachingWall;
 }
 
 bool AEnemySwordsmanAI::IsAttackingCapitol() const
@@ -356,7 +353,6 @@ void AEnemySwordsmanAI::SetEscortSpeedLimit(
 
     if (bAttackingWall ||
         bApproachingWall ||
-        bAvoidingWall ||
         bAttackingCapitol)
     {
         return;
@@ -423,7 +419,6 @@ void AEnemySwordsmanAI::MoveToTarget()
 
     if (bAttackingWall ||
         bApproachingWall ||
-        bAvoidingWall ||
         bAttackingCapitol)
     {
         return;
@@ -509,7 +504,6 @@ void AEnemySwordsmanAI::CheckWallAhead()
         bAttackingWall ||
         bApproachingWall ||
         bAttackingCapitol ||
-        bAvoidingWall ||
         !IsValid(Capitol))
     {
         return;
@@ -593,7 +587,6 @@ void AEnemySwordsmanAI::CheckWallAhead()
 
     // When the entire route is blocked, a wall may be outside the
     // normal overlap radius. Search all surviving player barriers.
-    // Do not roll the 50/50 decision here: a blocked route must be opened.
     if (!HasFreePathToCapitol())
     {
         AActor* NearestBlockingWall = nullptr;
@@ -656,236 +649,12 @@ void AEnemySwordsmanAI::OnObstacleDetected(
         !IsValidWall(Obstacle) ||
         bAttackingWall ||
         bApproachingWall ||
-        bAvoidingWall ||
         bAttackingCapitol)
     {
         return;
     }
 
-    if (!HasFreePathToCapitol())
-    {
-        StartWallAttack(Obstacle);
-        return;
-    }
-
-    if (FMath::FRandRange(0.f, 100.f) <
-        FMath::Clamp(WallAttackChance, 0.f, 100.f))
-    {
-        StartWallAttack(Obstacle);
-    }
-    else if (!TryAvoidWall(Obstacle))
-    {
-        StartWallAttack(Obstacle);
-    }
-}
-
-// WALL AVOIDANCE
-
-bool AEnemySwordsmanAI::TryAvoidWall(AActor* Wall)
-{
-    if (!IsAlive() ||
-        IsWaitingForMage() ||
-        !IsValidWall(Wall) ||
-        !IsValid(Capitol))
-    {
-        return false;
-    }
-
-    AAIController* ControllerAI =
-        Cast<AAIController>(GetController());
-
-    UNavigationSystemV1* NavSys =
-        FNavigationSystem::GetCurrent<UNavigationSystemV1>(
-            GetWorld());
-
-    if (!ControllerAI || !NavSys)
-    {
-        return false;
-    }
-
-    const FVector EnemyPosition = GetActorLocation();
-
-    FVector Forward =
-        Capitol->GetActorLocation() - EnemyPosition;
-
-    Forward.Z = 0.f;
-
-    if (!Forward.Normalize())
-    {
-        return false;
-    }
-
-    const FVector Right =
-        FVector::CrossProduct(
-            FVector::UpVector, Forward).GetSafeNormal();
-
-    const FVector WallPosition = Wall->GetActorLocation();
-
-    const float Distance =
-        FMath::Max(WallAvoidanceDistance, 50.f);
-
-    const FVector Candidates[2] =
-    {
-        WallPosition + Right * Distance +
-            Forward * Distance * 0.5f,
-
-        WallPosition - Right * Distance +
-            Forward * Distance * 0.5f
-    };
-
-    bool bFound = false;
-    FVector BestPoint = FVector::ZeroVector;
-    float BestScore = TNumericLimits<float>::Max();
-
-    for (const FVector& Candidate : Candidates)
-    {
-        FNavLocation Projected;
-
-        if (!NavSys->ProjectPointToNavigation(
-            Candidate,
-            Projected,
-            FVector(150.f, 150.f, 250.f)))
-        {
-            continue;
-        }
-
-        UNavigationPath* Path =
-            NavSys->FindPathToLocationSynchronously(
-                GetWorld(),
-                EnemyPosition,
-                Projected.Location,
-                this
-            );
-
-        if (!IsValid(Path) ||
-            !Path->IsValid() ||
-            Path->IsPartial() ||
-            Path->PathPoints.Num() < 2)
-        {
-            continue;
-        }
-
-        float Length = 0.f;
-
-        for (int32 i = 1; i < Path->PathPoints.Num(); ++i)
-        {
-            Length += FVector::Dist(
-                Path->PathPoints[i - 1],
-                Path->PathPoints[i]
-            );
-        }
-
-        const float Score =
-            Length +
-            FVector::Dist2D(
-                Projected.Location,
-                Capitol->GetActorLocation()
-            ) * 0.2f;
-
-        if (Score < BestScore)
-        {
-            BestScore = Score;
-            BestPoint = Projected.Location;
-            bFound = true;
-        }
-    }
-
-    if (!bFound)
-    {
-        return false;
-    }
-
-    StopMovement();
-
-    const EPathFollowingRequestResult::Type Result =
-        ControllerAI->MoveToLocation(
-            BestPoint,
-            8.f,
-            false,
-            true,
-            true,
-            false,
-            nullptr,
-            false
-        );
-
-    if (Result == EPathFollowingRequestResult::Failed)
-    {
-        return false;
-    }
-
-    bAvoidingWall = true;
-    AvoidedWall = Cast<ARICBuilding>(Wall);
-    AvoidanceDestination = BestPoint;
-    AvoidanceStartTime = GetWorld()->GetTimeSeconds();
-
-    GetWorldTimerManager().SetTimer(
-        WallAvoidanceTimer,
-        this,
-        &AEnemySwordsmanAI::UpdateWallAvoidance,
-        0.2f,
-        true
-    );
-
-    return true;
-}
-
-void AEnemySwordsmanAI::UpdateWallAvoidance()
-{
-    if (!IsAlive())
-    {
-        StopWallAvoidance();
-        return;
-    }
-
-    if (IsWaitingForMage())
-    {
-        return;
-    }
-
-    const float Distance =
-        FVector::Dist2D(
-            GetActorLocation(),
-            AvoidanceDestination
-        );
-
-    const float Elapsed =
-        GetWorld()->GetTimeSeconds() -
-        AvoidanceStartTime;
-
-    if (Distance <= 100.f)
-    {
-        StopWallAvoidance();
-        MoveToTarget();
-        return;
-    }
-
-    if (Elapsed >= FMath::Max(WallAvoidanceTimeout, 0.5f))
-    {
-        ARICBuilding* Wall = AvoidedWall.Get();
-
-        StopWallAvoidance();
-
-        if (IsValidWall(Wall))
-        {
-            StartWallAttack(Wall);
-        }
-        else
-        {
-            MoveToTarget();
-        }
-    }
-}
-
-void AEnemySwordsmanAI::StopWallAvoidance()
-{
-    GetWorldTimerManager().ClearTimer(WallAvoidanceTimer);
-
-    bAvoidingWall = false;
-    AvoidedWall.Reset();
-
-    AvoidanceDestination = FVector::ZeroVector;
-    AvoidanceStartTime = 0.f;
+    StartWallAttack(Obstacle);
 }
 
 // WALL ATTACK
@@ -933,7 +702,6 @@ void AEnemySwordsmanAI::StartWallAttack(AActor* Wall)
         return;
     }
 
-    StopWallAvoidance();
     StopWallAttack();
     StopCapitolAttack();
 
@@ -1158,7 +926,7 @@ void AEnemySwordsmanAI::CheckCapitolDistance()
 
     if (IsEscortCombatBlocked() || IsWaitingForMage()) return;
     if (!IsAlive() || bAttackingCapitol ||
-        bAttackingWall || bAvoidingWall)
+        bAttackingWall)
     {
         return;
     }
@@ -1203,7 +971,6 @@ void AEnemySwordsmanAI::StartCapitolAttack()
         return;
     }
 
-    StopWallAvoidance();
 
     bAttackingCapitol = true;
     UE_LOG(LogTemp, Log, TEXT("[Swordsman] %s started Capitol attack"), *GetName());
@@ -1325,7 +1092,6 @@ void AEnemySwordsmanAI::Die()
     GetWorldTimerManager().ClearTimer(MageWaitingTimer);
     GetWorldTimerManager().ClearTimer(InitialMovementTimer);
 
-    StopWallAvoidance();
     StopCapitolAttack();
     StopWallAttack();
     StopMovement();
@@ -1355,7 +1121,6 @@ void AEnemySwordsmanAI::EndPlay(
 
     GetWorldTimerManager().ClearTimer(WallCheckTimer);
     GetWorldTimerManager().ClearTimer(WallAttackTimer);
-    GetWorldTimerManager().ClearTimer(WallAvoidanceTimer);
     GetWorldTimerManager().ClearTimer(CapitolCheckTimer);
     GetWorldTimerManager().ClearTimer(CapitolAttackTimer);
     GetWorldTimerManager().ClearTimer(MageWaitingTimer);

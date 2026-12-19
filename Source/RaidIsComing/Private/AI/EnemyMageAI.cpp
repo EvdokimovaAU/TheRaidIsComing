@@ -951,7 +951,6 @@ bool AEnemyMageAI::BeginObstacleAction(ARICBuilding* Wall)
         if (auto* Ally = Cast<AEnemySwordsmanAI>(Member))
         {
             Ally->StopWallAttack();
-            Ally->StopWallAvoidance();
             Ally->StopCapitolAttack();
             Ally->SavedWalkSpeed = FMath::Max(Ally->MovementSpeed,
                 Ally->GetCharacterMovement()->MaxWalkSpeed);

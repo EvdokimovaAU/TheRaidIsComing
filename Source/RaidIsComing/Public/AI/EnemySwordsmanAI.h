@@ -31,20 +31,6 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "AI|Wall")
     float WallCheckInterval = 0.2f;
 
-    UPROPERTY(
-        EditAnywhere,
-        BlueprintReadWrite,
-        Category = "AI|Wall|Decision",
-        meta = (ClampMin = "0.0", ClampMax = "100.0")
-    )
-    float WallAttackChance = 50.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Wall|Decision")
-    float WallAvoidanceDistance = 350.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Wall|Decision")
-    float WallAvoidanceTimeout = 5.0f;
-
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Wall|Approach")
     float WallApproachSpeed = 250.0f;
 
@@ -189,12 +175,6 @@ private:
 
     bool HasFreePathToCapitol() const;
 
-    bool TryAvoidWall(AActor* Wall);
-
-    void UpdateWallAvoidance();
-
-    void StopWallAvoidance();
-
     void UpdateWallApproach(float DeltaSeconds);
 
     void BeginWallDamage();
@@ -223,12 +203,6 @@ private:
 
     // WALL STATE
 
-    TWeakObjectPtr<ARICBuilding> AvoidedWall;
-
-    FVector AvoidanceDestination = FVector::ZeroVector;
-
-    bool bAvoidingWall = false;
-
     bool bAttackingWall = false;
 
     bool bEscortWallAttackAuthorized = false;
@@ -236,8 +210,6 @@ private:
     bool bApproachingWall = false;
 
     bool bAttackingCapitol = false;
-
-    float AvoidanceStartTime = 0.0f;
 
     float ApproachStartTime = 0.0f;
 
@@ -254,8 +226,6 @@ private:
     FTimerHandle WallCheckTimer;
 
     FTimerHandle WallAttackTimer;
-
-    FTimerHandle WallAvoidanceTimer;
 
     FTimerHandle CapitolCheckTimer;
 
