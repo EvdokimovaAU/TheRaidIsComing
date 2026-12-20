@@ -122,6 +122,8 @@ private:
     void UpdateAimFromCursor();
     void UpdateBeamRotation(float DeltaSeconds);
     void RevealEnemiesInBeam();
+    bool UsesDirectedSweep() const;
+    void ConfigureDirectedSweep(double GroundZ);
     void CreateCapitolBeamVisual(double GroundZ);
     void FaceBeamToCamera();
 

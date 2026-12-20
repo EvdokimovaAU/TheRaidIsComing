@@ -53,6 +53,9 @@ private:
     TObjectPtr<class UMaterialInterface> SelectionMaterial;
     UPROPERTY()
     TObjectPtr<class UStaticMesh> DefaultTowerMesh;
+    UPROPERTY()
+    TObjectPtr<class UStaticMesh> TowerPanelMesh;
+    void InstallTowerModel(ASearchlight& Searchlight);
     void PrepareMaterials();
     void RebuildOutline();
     UPROPERTY(VisibleAnywhere, Category="Searchlight|Components")

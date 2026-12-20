@@ -246,8 +246,10 @@ void ASearchlight::OnConstruction(const FTransform& Transform)
 void ASearchlight::BeginPlay()
 {
     Super::BeginPlay();
+    const FString LevelName = UGameplayStatics::GetCurrentLevelName(this);
+    const bool bUseInnermostRing = LevelName == TEXT("Level_2");
     bUseCapitolCoverageRing = bUseCapitolSearchlight && ZoneNumber == 1 &&
-        UGameplayStatics::GetCurrentLevelName(this) == TEXT("Level_1");
+        (LevelName == TEXT("Level_1") || bUseInnermostRing || LevelName == TEXT("Level_3"));
     FVector Base = GetActorLocation();
     float BaseRadius = 130.f;
     if (bUseCapitolSearchlight)
@@ -257,32 +259,30 @@ void ASearchlight::BeginPlay()
     }
     ApplySettings();
     double FixedOutlineRadius = 0.0;
+    double SweepGroundZ = Base.Z;
     if (bUseCapitolCoverageRing)
     {
-        double GroundZ = Base.Z;
         for (TActorIterator<ARICBuildZone> It(GetWorld()); It; ++It)
         {
             if (It->ZoneShape != ERICBuildZoneShape::RingSector) continue;
             const FVector Scale = It->GetActorScale3D().GetAbs();
             const double Radius = It->OuterRadius * FMath::Max(Scale.X, Scale.Y);
             // Only concentric sectors describe the build rings around the Capitol.
-            if (Radius <= FixedOutlineRadius || FVector::Dist2D(Base, It->GetActorLocation()) > Radius * 0.05)
+            if (Radius <= 0.0 || FVector::Dist2D(Base, It->GetActorLocation()) > Radius * 0.05)
+                continue;
+            const bool bPreferredRadius = bUseInnermostRing
+                ? FixedOutlineRadius == 0.0 || Radius < FixedOutlineRadius
+                : Radius > FixedOutlineRadius;
+            if (!bPreferredRadius)
                 continue;
             FixedOutlineRadius = Radius;
-            GroundZ = It->GetActorLocation().Z;
+            SweepGroundZ = It->GetActorLocation().Z;
         }
-        const double Height = FMath::Max(1.0, GetBeamOrigin().Z - GroundZ);
+        const double Height = FMath::Max(1.0, GetBeamOrigin().Z - SweepGroundZ);
         if (FixedOutlineRadius > 0.0)
         {
             SpotLight->SetAttenuationRadius(FMath::Sqrt(FMath::Square(FixedOutlineRadius) + FMath::Square(Height)));
         }
-        const double SweepRadius = GetGroundCoverageRadius(GroundZ);
-        if (SweepRadius > 0.0)
-            FixedPitch = -FMath::RadiansToDegrees(FMath::Atan2(Height, SweepRadius * 0.36));
-        FixedPitch = FMath::Clamp(FixedPitch, -89.f, -1.f);
-        SpotLight->SetWorldRotation(FRotator(FixedPitch, SpotLight->GetComponentRotation().Yaw, 0.f));
-        CreateCapitolBeamVisual(GroundZ);
-        SpotLight->SetVolumetricScatteringIntensity(2.f);
         for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It; ++It)
         {
             if (auto* Fog = It->GetComponent())
@@ -293,6 +293,8 @@ void ASearchlight::BeginPlay()
             }
         }
     }
+    if (UsesDirectedSweep())
+        ConfigureDirectedSweep(SweepGroundZ);
     bPlayerControlled = ZoneNumber == 1;
     if (!IsValid(DayNightManager))
     {
@@ -324,7 +326,7 @@ void ASearchlight::BeginPlay()
     {
         UE_LOG(LogTemp, Warning, TEXT("Searchlight %s: assign DayNightManager on the level instance."), *GetName());
     }
-    if (bRotateOnlyHorizontally && !bUseCapitolSearchlight)
+    if (bRotateOnlyHorizontally && !bUseCapitolSearchlight && !UsesDirectedSweep())
     {
         const FRotator InitialRotation = SpotLight->GetComponentRotation();
         SpotLight->SetWorldRotation(FRotator(
@@ -384,12 +386,31 @@ void ASearchlight::UpdateAimFromCursor()
 
 void ASearchlight::ApplySettings()
 {
+    const bool bDirectedSweep = UsesDirectedSweep();
     SpotLight->SetIntensity(FMath::Max(0.0f, LightIntensity));
-    SpotLight->SetLightColor(bUseCapitolCoverageRing ? FLinearColor(1.0f, 0.64f, 0.33f) : LightColor);
-    const float Angle = bUseCapitolCoverageRing ? 22.0f : FMath::Clamp(ConeHalfAngle, 1.0f, 80.0f);
+    SpotLight->SetLightColor(bDirectedSweep ? FLinearColor(1.0f, 0.64f, 0.33f) : LightColor);
+    const float Angle = bDirectedSweep ? 22.0f : FMath::Clamp(ConeHalfAngle, 1.0f, 80.0f);
     SpotLight->SetInnerConeAngle(Angle * 0.7f);
     SpotLight->SetOuterConeAngle(Angle);
     SpotLight->SetAttenuationRadius(FMath::Max(1.0f, bUseCapitolSearchlight ? CapitolBeamRange : MaxRange));
+}
+
+bool ASearchlight::UsesDirectedSweep() const
+{
+    return bUseCapitolCoverageRing || (!bUseCapitolSearchlight && ZoneNumber > 1);
+}
+
+void ASearchlight::ConfigureDirectedSweep(double GroundZ)
+{
+    const double Height = FMath::Max(1.0, GetBeamOrigin().Z - GroundZ);
+    const double SweepRadius = GetGroundCoverageRadius(GroundZ);
+    if (SweepRadius > 0.0)
+        FixedPitch = -FMath::RadiansToDegrees(FMath::Atan2(Height, SweepRadius * 0.36));
+    FixedPitch = FMath::Clamp(FixedPitch, -89.f, -1.f);
+    SpotLight->SetWorldRotation(FRotator(FixedPitch, SpotLight->GetComponentRotation().Yaw, 0.f));
+    SpotLight->SetCastShadows(false);
+    SpotLight->SetVolumetricScatteringIntensity(2.f);
+    CreateCapitolBeamVisual(GroundZ);
 }
 
 void ASearchlight::PositionCapitolBeam(FVector& Base, float& BaseRadius)
@@ -616,7 +637,7 @@ void ASearchlight::UpdateBeamRotation(float DeltaSeconds)
     const FVector Direction = AimLocation - SpotLight->GetComponentLocation();
     FRotator CurrentRotation = SpotLight->GetComponentRotation();
     FRotator TargetRotation = CurrentRotation;
-    if (bUseCapitolCoverageRing || (bRotateOnlyHorizontally && !bUseCapitolSearchlight))
+    if (UsesDirectedSweep() || (bRotateOnlyHorizontally && !bUseCapitolSearchlight))
     {
         // Near the tower center the cursor has no stable azimuth: retain yaw.
         if (Direction.SizeSquared2D() > 1.0)

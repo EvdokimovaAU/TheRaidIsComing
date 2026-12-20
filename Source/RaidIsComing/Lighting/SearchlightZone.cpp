@@ -28,6 +28,9 @@ ASearchlightZone::ASearchlightZone()
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Tower(
         TEXT("/Game/Assets/Buildings/Spotlight.Spotlight"));
     DefaultTowerMesh = Tower.Object;
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> TowerPanel(
+        TEXT("/Game/Assets/Buildings/Fence.Fence"));
+    TowerPanelMesh = TowerPanel.Object;
     Pad->SetStaticMesh(Disc.Object);
     Pad->SetRelativeScale3D(FVector(2.6, 2.6, .08));
     Pad->SetRelativeLocation(FVector(0, 0, 6));
@@ -78,7 +81,7 @@ void ASearchlightZone::RebuildOutline()
 {
     Ring->ClearInstances();
     const bool bBuilt = IsValid(Light);
-    const bool bCapitolRing = bBuilt && Light->UsesCapitolCoverageRing();
+    const bool bDirectedSweep = bBuilt && Light->UsesDirectedSweep();
     const FVector Center = GetActorLocation();
     const double Radius = FixedOutlineRadius > 0.0 ? FixedOutlineRadius :
         bBuilt ? Light->GetGroundCoverageRadius(Center.Z) :
@@ -87,7 +90,7 @@ void ASearchlightZone::RebuildOutline()
 
     FCollisionQueryParams GroundQuery(SCENE_QUERY_STAT(SearchlightRingGround), false, this);
     if (bBuilt) GroundQuery.AddIgnoredActor(Light);
-    const int32 Segments = bCapitolRing ? 192 : 96;
+    const int32 Segments = bDirectedSweep ? 192 : 96;
     TArray<FVector> Points;
     Points.Reserve(Segments);
     for (int32 Index = 0; Index < Segments; ++Index)
@@ -95,7 +98,7 @@ void ASearchlightZone::RebuildOutline()
         const double Angle = 2.0 * PI * Index / Segments;
         const FVector Direction(FMath::Cos(Angle), FMath::Sin(Angle), 0.0);
         FVector Point = Center + Direction * Radius;
-        if (bCapitolRing)
+        if (bDirectedSweep)
         {
             FHitResult Ground;
             if (GetWorld()->LineTraceSingleByObjectType(Ground, Point + FVector(0.0, 0.0, 800.0),
@@ -112,7 +115,7 @@ void ASearchlightZone::RebuildOutline()
         const FVector& End = Points[(Index + 1) % Segments];
         const FVector Segment = End - Start;
         Ring->AddInstance(FTransform(Segment.Rotation(), (Start + End) * 0.5,
-            FVector((Segment.Size() + 2.0) / 100.0, bCapitolRing ? 0.07 : 0.30, 0.04)));
+            FVector((Segment.Size() + 2.0) / 100.0, bDirectedSweep ? 0.07 : 0.30, 0.04)));
     }
 }
 
@@ -137,7 +140,7 @@ void ASearchlightZone::PrepareMaterials()
 void ASearchlightZone::SetHighlight(bool bSelected, bool bPreview)
 {
     const bool bBuilt = IsValid(Light);
-    if (bSelected && bBuilt && !Light->UsesCapitolCoverageRing() && !SelectionMaterial)
+    if (bSelected && bBuilt && !Light->UsesDirectedSweep() && !SelectionMaterial)
     {
         UMaterialInterface* MeshMaterial = nullptr;
         for (TActorIterator<ARICBuildZone> It(GetWorld()); It; ++It)
@@ -186,9 +189,9 @@ void ASearchlightZone::SetAimOutlineVisible(bool bVisible)
 
 void ASearchlightZone::HandleNightStateChanged(bool bNight)
 {
-    const bool bCapitolRing = IsValid(Light) && Light->UsesCapitolCoverageRing();
-    Pad->SetVisibility(bNight && !bCapitolRing && bIsSelected && SelectionMaterial != nullptr);
-    Label->SetVisibility(!bNight || !bCapitolRing);
+    const bool bDirectedSweep = IsValid(Light) && Light->UsesDirectedSweep();
+    Pad->SetVisibility(bNight && !bDirectedSweep && bIsSelected && SelectionMaterial != nullptr);
+    Label->SetVisibility(!bNight || !bDirectedSweep);
     Ring->SetVisibility(bNight && IsValid(Light) && bShowAimOutline);
 }
 bool ASearchlightZone::Build(URICMoneyComponent& Money)
@@ -209,35 +212,73 @@ bool ASearchlightZone::Build(URICMoneyComponent& Money)
     }
     NewLight->ZoneNumber = Number;
     NewLight->bUseCapitolSearchlight = false;
-    NewLight->bRotateOnlyHorizontally = false;
     NewLight->MaxRange = BeamRange;
+    NewLight->ZoneMarker = this;
+    NewLight->SpotLight->SetRelativeLocation(FVector(0, 0, LampHeight + 4.f));
     NewLight->FinishSpawning(Placement);
     if (!IsValid(NewLight))
     {
         Money.AddMoney(Cost);
         return false;
     }
-    NewLight->SpotLight->SetWorldLocation(GetActorLocation() + FVector(0, 0, LampHeight));
-    if (!NewLight->TowerMesh->GetStaticMesh())
+    InstallTowerModel(*NewLight);
+    Light = NewLight;
+    RebuildOutline();
+    RICSoundEffects::PlayAt(*NewLight, RICSoundEffects::EEffect::Construction);
+    return true;
+}
+
+void ASearchlightZone::InstallTowerModel(ASearchlight& Searchlight)
+{
+    if (TowerPanelMesh)
     {
-        NewLight->TowerMesh->SetStaticMesh(DefaultTowerMesh);
+        constexpr double HalfWidth = 105.0;
+        const FBoxSphereBounds Bounds = TowerPanelMesh->GetBounds();
+        auto* Tower = NewObject<UInstancedStaticMeshComponent>(&Searchlight, TEXT("SearchlightTowerPanels"));
+        Searchlight.AddInstanceComponent(Tower);
+        Tower->SetupAttachment(Searchlight.GetRootComponent());
+        Tower->SetStaticMesh(TowerPanelMesh);
+        Tower->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        Tower->SetCollisionResponseToAllChannels(ECR_Ignore);
+        Tower->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+        Tower->SetCanEverAffectNavigation(false);
+        const FVector WallScale(0.5, HalfWidth / FMath::Max(1.0, Bounds.BoxExtent.Y),
+            LampHeight * 0.5 / FMath::Max(1.0, Bounds.BoxExtent.Z));
+        const double WallHalfThickness = WallScale.X * Bounds.BoxExtent.X;
+        for (int32 Side = 0; Side < 4; ++Side)
+        {
+            const FRotator Rotation(0.0, Side * 90.0, 0.0);
+            const FVector WallCenter(HalfWidth - WallHalfThickness, 0.0, LampHeight * 0.5);
+            Tower->AddInstance(FTransform(Rotation, Rotation.RotateVector(WallCenter - Bounds.Origin * WallScale),
+                WallScale));
+        }
+        const FRotator PlatformRotation(90.0, 0.0, 0.0);
+        const FVector PlatformScale(0.5, WallScale.Y, HalfWidth / FMath::Max(1.0, Bounds.BoxExtent.Z));
+        const FVector PlatformCenter(0.0, 0.0, LampHeight - WallHalfThickness);
+        Tower->AddInstance(FTransform(PlatformRotation,
+            PlatformCenter - PlatformRotation.RotateVector(Bounds.Origin * PlatformScale), PlatformScale));
+        Tower->RegisterComponent();
+        Searchlight.TowerMesh->SetStaticMesh(nullptr);
+        BaseRadius = FMath::Max(BaseRadius, float(FMath::Sqrt(2.0) * HalfWidth));
+        return;
+    }
+
+    auto* Tower = Searchlight.TowerMesh.Get();
+    if (!Tower->GetStaticMesh())
+    {
+        Tower->SetStaticMesh(DefaultTowerMesh);
         if (DefaultTowerMesh)
         {
             const FBoxSphereBounds MeshBounds = DefaultTowerMesh->GetBounds();
             const double Scale = LampHeight / FMath::Max(1.0, MeshBounds.BoxExtent.Z * 2.0);
-            NewLight->TowerMesh->SetRelativeScale3D(FVector(Scale));
-            NewLight->TowerMesh->SetRelativeLocation(FVector(0, 0, (MeshBounds.BoxExtent.Z - MeshBounds.Origin.Z) * Scale));
+            Tower->SetRelativeScale3D(FVector(Scale));
+            Tower->SetRelativeLocation(FVector(0, 0, (MeshBounds.BoxExtent.Z - MeshBounds.Origin.Z) * Scale));
         }
-        NewLight->TowerMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-        NewLight->TowerMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
-        NewLight->TowerMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
-        NewLight->TowerMesh->SetCanEverAffectNavigation(false);
+        Tower->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        Tower->SetCollisionResponseToAllChannels(ECR_Ignore);
+        Tower->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+        Tower->SetCanEverAffectNavigation(false);
     }
-    const FBoxSphereBounds Bounds = NewLight->TowerMesh->Bounds;
+    const FBoxSphereBounds Bounds = Tower->Bounds;
     BaseRadius = FMath::Max(BaseRadius, float(Bounds.BoxExtent.Size2D()) * 1.25f);
-    Light = NewLight;
-    NewLight->ZoneMarker = this;
-    RebuildOutline();
-    RICSoundEffects::PlayAt(*NewLight, RICSoundEffects::EEffect::Construction);
-    return true;
 }
