@@ -9,6 +9,7 @@ class UStaticMeshComponent;
 class UInstancedStaticMeshComponent;
 class UTextRenderComponent;
 class UMaterialInstanceDynamic;
+class URICMoneyComponent;
 
 UCLASS()
 class RAIDISCOMING_API ASearchlightZone : public AActor
@@ -27,12 +28,15 @@ public:
     UPROPERTY(EditAnywhere, Category="Searchlight")
     TSubclassOf<ASearchlight> LightClass;
 
+    // The price is printed on the Projector button artwork.
+    static constexpr int32 ConstructionCost = 300;
+
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Searchlight")
     TObjectPtr<ASearchlight> Light;
 
     float BaseRadius = 130.f;
     void SetHighlight(bool bSelected, bool bPreview);
-    bool Build();
+    bool Build(URICMoneyComponent& Money);
 
 protected:
     virtual void BeginPlay() override;

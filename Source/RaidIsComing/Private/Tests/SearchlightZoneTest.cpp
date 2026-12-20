@@ -2,8 +2,10 @@
 #include "Lighting/Searchlight.h"
 #include "Lighting/SearchlightCameraOffset.h"
 #include "Lighting/SearchlightZone.h"
+#include "Construction/RICMoneyComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationEditorCommon.h"
@@ -13,11 +15,20 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSearchlightZoneTest, "RaidIsComing.Lighting.Fi
 
 bool FSearchlightZoneTest::RunTest(const FString& Parameters)
 {
+    TestNotNull(TEXT("Projector button texture"), LoadObject<UTexture2D>(nullptr, TEXT("/Game/UI/Projector.Projector")));
+    TestEqual(TEXT("Searchlight price matches the icon"), ASearchlightZone::ConstructionCost, 300);
     UWorld* World = FAutomationEditorCommonUtils::CreateNewMap();
     auto* Site = World->SpawnActor<ASearchlightZone>(FVector(800, 900, 0), FRotator::ZeroRotator);
     if (!TestNotNull(TEXT("Fixed site"), Site)) return false;
     Site->Number = 4;
-    if (!TestTrue(TEXT("Build zone four first"), Site->Build())) return false;
+    auto* Money = NewObject<URICMoneyComponent>(Site);
+    Money->CurrentMoney = Site->ConstructionCost - 1;
+    TestFalse(TEXT("A searchlight cannot be built without enough gold"), Site->Build(*Money));
+    TestNull(TEXT("Unaffordable order spawns no searchlight"), Site->Light.Get());
+    TestEqual(TEXT("Unaffordable order keeps the gold balance"), Money->CurrentMoney, Site->ConstructionCost - 1);
+    Money->AddMoney(1);
+    if (!TestTrue(TEXT("Build zone four with exact funds"), Site->Build(*Money))) return false;
+    TestEqual(TEXT("Construction spends the displayed price"), Money->CurrentMoney, 0);
     const UStaticMesh* TowerMesh = Site->Light->TowerMesh->GetStaticMesh();
     if (TestNotNull(TEXT("Searchlight tower mesh"), TowerMesh))
     {
@@ -25,15 +36,21 @@ bool FSearchlightZoneTest::RunTest(const FString& Parameters)
             TowerMesh->GetFName(), FName(TEXT("Spotlight")));
     }
     TestEqual(TEXT("Zone owns number"), Site->Light->ZoneNumber, 4);
-    TestFalse(TEXT("Occupied zone"), Site->Build());
+    Money->AddMoney(Site->ConstructionCost * 2);
+    const int32 BalanceAfterBuild = Money->CurrentMoney;
+    TestFalse(TEXT("Occupied zone"), Site->Build(*Money));
     TestFalse(TEXT("Local beam"), Site->Light->bUseCapitolSearchlight);
     TestTrue(TEXT("Placement"), Site->Light->GetActorLocation().Equals(Site->GetActorLocation()));
     auto* Other = World->SpawnActor<ASearchlightZone>();
     if (!TestNotNull(TEXT("Second site"), Other)) return false;
     Other->Number = 4;
-    TestFalse(TEXT("Duplicate ID"), Other->Build());
+    TestFalse(TEXT("Duplicate ID"), Other->Build(*Money));
     Other->Number = 1;
-    TestFalse(TEXT("Reserved central ID"), Other->Build());
+    TestFalse(TEXT("Reserved central ID"), Other->Build(*Money));
+    Other->Number = 3;
+    Other->LightClass = nullptr;
+    TestFalse(TEXT("Missing searchlight class"), Other->Build(*Money));
+    TestEqual(TEXT("Rejected orders never spend gold"), Money->CurrentMoney, BalanceAfterBuild);
 
     auto* Camera = NewObject<USearchlightCameraOffset>();
     FMinimalViewInfo View;

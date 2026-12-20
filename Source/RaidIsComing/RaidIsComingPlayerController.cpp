@@ -46,10 +46,15 @@
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Images/SImage.h"
+#include "Brushes/SlateNoResource.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SConstraintCanvas.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
+#include "Engine/Texture2D.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -161,6 +166,17 @@ void ARaidIsComingPlayerController::ResumeFromPause()
 
 ARaidIsComingPlayerController::ARaidIsComingPlayerController()
 {
+    static ConstructorHelpers::FObjectFinder<UTexture2D> Projector(TEXT("/Game/UI/Projector.Projector"));
+    if (Projector.Succeeded())
+    {
+        SearchlightBuildIcon.SetResourceObject(Projector.Object);
+        SearchlightBuildIcon.DrawAs = ESlateBrushDrawType::Image;
+        constexpr float IconHeight = 120.f;
+        const FIntPoint SourceSize = Projector.Object->GetImportedSize();
+        SearchlightBuildIcon.SetImageSize(FVector2D(
+            IconHeight * FMath::Max(1, SourceSize.X) / FMath::Max(1, SourceSize.Y), IconHeight));
+    }
+
     bIsTouch = false;
     bMoveToMouseCursor = false;
 
@@ -1000,28 +1016,86 @@ bool ARaidIsComingPlayerController::HandleLightClick()
 void ARaidIsComingPlayerController::OpenLightMenu(ASearchlightZone* Zone)
 {
     auto* Viewport = GetWorld()->GetGameViewport();
-    if (!Viewport) return;
+    if (!Viewport || !IsValid(Zone)) return;
     PreviewLightZone = Zone;
     Zone->SetHighlight(false, true);
-    LightBuildMenu = SNew(SBox)
-        .Visibility(EVisibility::SelfHitTestInvisible)
-        .HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(FMargin(0,0,0,60))
-        [
-            SNew(SButton).IsFocusable(false).ContentPadding(FMargin(16, 8))
-            .Text(FText::Format(NSLOCTEXT("Searchlight","Build","Построить прожектор №{0}"), FText::AsNumber(Zone->Number)))
-            .OnClicked(FOnClicked::CreateWeakLambda(this, [this]()
+    RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::GreenZone);
+
+    const TWeakObjectPtr<ARaidIsComingPlayerController> Controller(this);
+    const TWeakObjectPtr<ASearchlightZone> Site(Zone);
+    const auto CanAfford = [Controller, Site]()
+    {
+        return Controller.IsValid() && Site.IsValid() && Controller->MoneyComponent &&
+            !IsValid(Site->Light) && Controller->MoneyComponent->CanAfford(Site->ConstructionCost);
+    };
+    static const FButtonStyle IconStyle = FButtonStyle()
+        .SetNormal(FSlateNoResource()).SetHovered(FSlateNoResource())
+        .SetPressed(FSlateNoResource()).SetDisabled(FSlateNoResource())
+        .SetNormalPadding(FMargin(0.f)).SetPressedPadding(FMargin(0.f));
+    const TSharedRef<SButton> Button = SNew(SButton)
+        .ButtonStyle(&IconStyle)
+        .IsFocusable(false)
+        .IsEnabled_Lambda(CanAfford)
+        .ContentPadding(FMargin(0.f))
+        .ToolTipText(FText::Format(NSLOCTEXT("Searchlight", "ProjectorIconHint", "Прожектор №{0} · {1} золота"),
+            FText::AsNumber(Zone->Number), FText::AsNumber(ASearchlightZone::ConstructionCost)))
+        .OnClicked(FOnClicked::CreateWeakLambda(this, [this, CanAfford]()
+        {
+            if (!CanAfford()) return FReply::Handled();
+            auto* SelectedSite = PreviewLightZone.Get();
+            if (IsValid(SelectedSite) && SelectedSite->Build(*MoneyComponent))
             {
                 RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::Click);
-                auto* Site = PreviewLightZone.Get();
-                if (Site && Site->Build()) SelectLight(Site);
-                else
-                {
-                    RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::Error);
-                    CloseLightMenu();
-                    HandlePlacementRejected(NSLOCTEXT("Searchlight","InvalidSite","Проверьте номер зоны и класс прожектора."));
-                }
-                return FReply::Handled();
-            }))
+                SelectLight(SelectedSite);
+            }
+            else
+            {
+                CloseLightMenu();
+                HandlePlacementRejected(NSLOCTEXT("Searchlight", "InvalidSite", "Не удалось построить прожектор в этой зоне."));
+            }
+            return FReply::Handled();
+        }))
+        [
+            SNew(SImage).Image(&SearchlightBuildIcon)
+        ];
+    Button->SlatePrepass(1.f);
+    const FVector2D Size = Button->GetDesiredSize();
+    LightBuildMenu = SNew(SConstraintCanvas)
+        .Visibility(EVisibility::SelfHitTestInvisible)
+        + SConstraintCanvas::Slot()
+        .Alignment(FVector2D::ZeroVector)
+        .AutoSize(true)
+        .Offset_Lambda([Controller, Site, Size]()
+        {
+            if (!Controller.IsValid() || !Site.IsValid()) return FMargin(0.f);
+            int32 Width = 0, Height = 0;
+            Controller->GetViewportSize(Width, Height);
+            const FVector2D Pixels(Width, Height);
+            if (Pixels.X <= 0.0 || Pixels.Y <= 0.0) return FMargin(0.f);
+            FVector2D View = UWidgetLayoutLibrary::GetViewportWidgetGeometry(Controller.Get()).GetLocalSize();
+            if (View.IsNearlyZero()) View = Pixels;
+            FVector2D Point;
+            if (Controller->ProjectWorldLocationToScreen(Site->GetActorLocation(), Point))
+                Point = Point / Pixels * View;
+            else
+                Point = View * FVector2D(0.5, 0.9);
+            return FMargin(
+                FMath::Clamp(Point.X - Size.X * 0.5, 0.0, FMath::Max(0.0, View.X - Size.X)),
+                FMath::Clamp(Point.Y - Size.Y - 16.0, 0.0, FMath::Max(0.0, View.Y - Size.Y)), 0.f, 0.f);
+        })
+        [
+            SNew(SBorder)
+            .Padding(0.f)
+            .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
+            .ColorAndOpacity_Lambda([CanAfford]()
+            {
+                return FLinearColor(1.f, 1.f, 1.f, CanAfford() ? 1.f : 0.5f);
+            })
+            .OnMouseButtonDown_Lambda([](const FGeometry&, const FPointerEvent& Event)
+            {
+                return Event.GetEffectingButton() == EKeys::LeftMouseButton ? FReply::Handled() : FReply::Unhandled();
+            })
+            [Button]
         ];
     Viewport->AddViewportWidgetContent(LightBuildMenu.ToSharedRef(), 10);
     SetGameplayInputMode(true);

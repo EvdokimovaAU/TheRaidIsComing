@@ -7,6 +7,7 @@
 #include "AI/WaveManager.h"
 #include "AI/EnemyCombatNavigation.h"
 #include "Construction/RICBuilding.h"
+#include "UI/RICOverheadHealthBar.h"
 #include "Engine/World.h"
 #include "Engine/TargetPoint.h"
 #include "EngineUtils.h"
@@ -16,6 +17,7 @@
 #include "NavigationPath.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Animation/AnimInstance.h"
 
 class FObserveLevelOneCommand : public IAutomationLatentCommand
@@ -30,7 +32,24 @@ public:
         {
             Start = World->GetTimeSeconds();
             for (TActorIterator<ARICBuilding> It(World); It; ++It)
-                if (It->BuildingType == ERICBuildingType::Capitol) It->CurrentHP = It->MaxHP = 100000.f;
+            {
+                if (It->BuildingType != ERICBuildingType::Capitol) continue;
+                It->CurrentHP = It->MaxHP = 100000.f;
+                const auto* HealthBar = It->FindComponentByClass<URICOverheadHealthBar>();
+                if (Test->TestNotNull(TEXT("Capitol owns a health bar"), HealthBar))
+                {
+                    Test->TestTrue(TEXT("Capitol health is rendered by its overhead widget"), HealthBar->GetSlateWidget().IsValid());
+                    Test->TestTrue(TEXT("Capitol health faces the screen"), HealthBar->GetWidgetSpace() == EWidgetSpace::Screen);
+                    Test->TestTrue(TEXT("Capitol health bar is centred above the building"),
+                        HealthBar->GetAttachParent() == It->GetRootComponent() && HealthBar->GetPivot().X == 0.5);
+                    double MeshTop = It->GetActorLocation().Z;
+                    TInlineComponentArray<UStaticMeshComponent*> Meshes(*It);
+                    for (const auto* Mesh : Meshes)
+                        if (IsValid(Mesh) && Mesh->GetStaticMesh()) MeshTop = FMath::Max(MeshTop, Mesh->Bounds.GetBox().Max.Z);
+                    Test->TestTrue(TEXT("Capitol health anchor is above the roof"),
+                        HealthBar->GetComponentLocation().Z > MeshTop);
+                }
+            }
             for (TActorIterator<AWaveManager> It(World); It; ++It)
             {
                 int32 PairWave = INDEX_NONE;

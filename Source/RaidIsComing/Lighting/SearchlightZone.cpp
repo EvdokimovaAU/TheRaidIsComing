@@ -3,6 +3,7 @@
 #include "Searchlight.h"
 #include "DayNightManager.h"
 #include "Construction/RICBuildZone.h"
+#include "Construction/RICMoneyComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Components/SpotLightComponent.h"
@@ -151,22 +152,32 @@ void ASearchlightZone::HandleNightStateChanged(bool bNight)
 {
     Pad->SetVisibility(bNight && bIsSelected && SelectionMaterial != nullptr);
 }
-bool ASearchlightZone::Build()
+bool ASearchlightZone::Build(URICMoneyComponent& Money)
 {
     if (Number < 2 || IsValid(Light) || !LightClass) return false;
     for (TActorIterator<ASearchlightZone> It(GetWorld()); It; ++It)
         if (*It != this && It->Number == Number) return false;
+    const int32 Cost = ConstructionCost;
+    if (!Money.TrySpend(Cost)) return false;
 
     const FTransform Placement(GetActorRotation(), GetActorLocation());
     auto* NewLight = GetWorld()->SpawnActorDeferred<ASearchlight>(LightClass, Placement, this,
         nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-    if (!NewLight) return false;
+    if (!NewLight)
+    {
+        Money.AddMoney(Cost);
+        return false;
+    }
     NewLight->ZoneNumber = Number;
     NewLight->bUseCapitolSearchlight = false;
     NewLight->bRotateOnlyHorizontally = false;
     NewLight->MaxRange = BeamRange;
     NewLight->FinishSpawning(Placement);
-    if (!IsValid(NewLight)) return false;
+    if (!IsValid(NewLight))
+    {
+        Money.AddMoney(Cost);
+        return false;
+    }
     NewLight->SpotLight->SetWorldLocation(GetActorLocation() + FVector(0, 0, LampHeight));
     if (!NewLight->TowerMesh->GetStaticMesh())
     {

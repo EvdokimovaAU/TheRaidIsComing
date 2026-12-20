@@ -134,7 +134,7 @@ void ARICBuilding::BeginPlay()
     {
         FVector Center, Extent;
         GetActorBounds(false, Center, Extent);
-        const float RoofClearance = FMath::Max(25.f, 0.5f * Extent.GetAbsMax());
+        constexpr float RoofClearance = 25.f;
         URICOverheadHealthBar::Attach(this, Center + FVector::UpVector * (Extent.Z + RoofClearance),
             FIntPoint(168, 16), TAttribute<FVector2D>::CreateWeakLambda(this, [this]()
             {

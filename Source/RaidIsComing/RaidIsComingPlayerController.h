@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Templates/SubclassOf.h"
 #include "GameFramework/PlayerController.h"
+#include "Styling/SlateBrush.h"
 #include "RaidIsComingPlayerController.generated.h"
 class URICBuildMenuWidget;
 class ASearchlightZone;
@@ -103,6 +104,8 @@ private:
     TWeakObjectPtr<ASearchlightZone> PreviewLightZone;
     TWeakObjectPtr<USearchlightCameraOffset> LightCameraOffset;
     TSharedPtr<class SWidget> LightBuildMenu;
+    UPROPERTY()
+    FSlateBrush SearchlightBuildIcon;
     int32 ActiveLightNumber = 1;
     bool HandleLightClick();
     bool HandleLightKey(const FKey& Key);
