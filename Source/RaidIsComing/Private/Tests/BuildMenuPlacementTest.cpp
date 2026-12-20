@@ -70,6 +70,7 @@ bool FRICBuildMenuPlacementTest::RunTest(const FString& Parameters)
         return true;
     };
     if (!TestTrue(TEXT("Open selection"), BeginFrozenSelection())) return false;
+    TestTrue(TEXT("Available tower can be offered in the menu"), Construction->CanPlaceAt(TowerClass, Ground));
     TestTrue(TEXT("Clicked zone highlighted"), Zone->HighlightMesh->IsVisible());
     TestFalse(TEXT("Other zone stays hidden"), OtherZone->HighlightMesh->IsVisible());
     Construction->TickComponent(0.016f, LEVELTICK_All, nullptr);
@@ -88,23 +89,27 @@ bool FRICBuildMenuPlacementTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Duplicate does not charge"), Money->CurrentMoney, 850);
 
     TestTrue(TEXT("Select occupied position"), BeginFrozenSelection());
+    TestFalse(TEXT("Occupied position cannot offer a tower"), Construction->CanPlaceAt(TowerClass, Ground));
     TestFalse(TEXT("Existing overlap check rejects"), Construction->TryPlaceAt(TowerClass, Ground));
     TestEqual(TEXT("Overlap does not charge"), Money->CurrentMoney, 850);
     for (TActorIterator<ARICBuilding> It(World); It; ++It) It->Destroy();
 
     Money->CurrentMoney = 0;
     TestTrue(TEXT("Select without money"), BeginFrozenSelection());
+    TestFalse(TEXT("Unaffordable tower cannot be offered"), Construction->CanPlaceAt(TowerClass, Ground));
     TestFalse(TEXT("Existing economy rejects"), Construction->TryPlaceAt(TowerClass, Ground));
     TestEqual(TEXT("Balance unchanged"), Money->CurrentMoney, 0);
 
     Money->CurrentMoney = 1000;
     TestTrue(TEXT("Select before zone changes"), BeginFrozenSelection());
     Zone->bAllowArcherTowers = false;
+    TestFalse(TEXT("Disallowed tower cannot be offered"), Construction->CanPlaceAt(TowerClass, Ground));
     TestFalse(TEXT("Zone revalidated after opening menu"), Construction->TryPlaceAt(TowerClass, Ground));
     TestEqual(TEXT("Invalid zone does not charge"), Money->CurrentMoney, 1000);
     Zone->bAllowArcherTowers = true;
     TestTrue(TEXT("Select before available area shrinks"), BeginFrozenSelection());
     Zone->HalfSize = FVector2D(130.0, 130.0);
+    TestFalse(TEXT("Tower outside zone cannot be offered"), Construction->CanPlaceAt(TowerClass, Ground));
     TestFalse(TEXT("Saved anchor cannot snap to fit a smaller area"), Construction->TryPlaceAt(TowerClass, Ground));
     TestEqual(TEXT("Out-of-bounds does not charge"), Money->CurrentMoney, 1000);
     Zone->HalfSize = FVector2D(10000.0, 10000.0);
@@ -127,6 +132,8 @@ bool FRICBuildMenuPlacementTest::RunTest(const FString& Parameters)
         MageCost);
     Money->CurrentMoney = MageCost - 1;
     if (!TestTrue(TEXT("Freeze selection before checking tower price"), BeginFrozenSelection())) return false;
+    TestTrue(TEXT("Archer remains available"), Construction->CanPlaceAt(TowerClass, Ground));
+    TestFalse(TEXT("Mage is unavailable at the same position"), Construction->CanPlaceAt(MageClass, Ground));
     TestFalse(TEXT("Affordability uses the shared price"), Construction->TryPlaceAt(MageClass, Ground));
     TestEqual(TEXT("Rejected placement does not charge"), Money->CurrentMoney, MageCost - 1);
     Money->CurrentMoney = FMath::Max(1000, MageCost);

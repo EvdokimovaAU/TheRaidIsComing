@@ -311,14 +311,18 @@ void ARaidIsComingPlayerController::ShowSearchlightTraining(bool bNight)
     if (!bNight || !IsValid(IntroTraining)) return;
     if (!IntroTraining->IsInViewport()) IntroTraining->AddToViewport();
     IntroTraining->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-    // The intro and the searchlight share one Blueprint. Detach the intro
-    // elements so its timers cannot make the mouse and build hints reappear.
-    UWidget* ShiftHint = IntroTraining->GetWidgetFromName(TEXT("Shift"));
+    // The Projector animations use the Shift key, mouse image and movement arrow.
+    const TSet<FName> SearchlightHintNames = {
+        TEXT("Shift"), TEXT("Empty"), TEXT("Indicator")
+    };
     TArray<UWidget*> TrainingWidgets;
     IntroTraining->WidgetTree->GetAllWidgets(TrainingWidgets);
     for (UWidget* Widget : TrainingWidgets)
     {
-        if (Widget != ShiftHint && !Widget->IsA<UPanelWidget>()) Widget->RemoveFromParent();
+        if (!SearchlightHintNames.Contains(Widget->GetFName()) && !Widget->IsA<UPanelWidget>())
+        {
+            Widget->RemoveFromParent();
+        }
     }
     // Update the original Blueprint immediately instead of waiting for its timer.
     if (UFunction* CheckNight = IntroTraining->FindFunction(TEXT("CheckNight"));
@@ -326,10 +330,13 @@ void ARaidIsComingPlayerController::ShowSearchlightTraining(bool bNight)
     {
         IntroTraining->ProcessEvent(CheckNight, nullptr);
     }
-    if (ShiftHint)
+    for (const FName& HintName : SearchlightHintNames)
     {
-        ShiftHint->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-        UE_LOG(LogTemp, Log, TEXT("[Training] Searchlight visual: %s"), *ShiftHint->GetName());
+        if (UWidget* Hint = IntroTraining->GetWidgetFromName(HintName))
+        {
+            Hint->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+            UE_LOG(LogTemp, Log, TEXT("[Training] Searchlight visual: %s"), *Hint->GetName());
+        }
     }
     UE_LOG(LogTemp, Log, TEXT("[Training] Restored %s for searchlight"), *IntroTraining->GetClass()->GetName());
 }
@@ -889,6 +896,13 @@ void ARaidIsComingPlayerController::OpenBuildMenu()
     }
     FVector GroundPosition;
     if (!ConstructionComponent->FreezePreview(GroundPosition)) return;
+    const bool bCanBuildArcher = ConstructionComponent->CanPlaceAt(ArcherTowerClass, GroundPosition);
+    const bool bCanBuildMage = ConstructionComponent->CanPlaceAt(MageTowerClass, GroundPosition);
+    if (!bCanBuildArcher && !bCanBuildMage)
+    {
+        CancelBuildingPreview();
+        return;
+    }
     PendingBuildPosition = GroundPosition;
     BuildMenuWidget = CreateWidget<URICBuildMenuWidget>(this, BuildMenuWidgetClass);
     if (!BuildMenuWidget)
@@ -902,7 +916,7 @@ void ARaidIsComingPlayerController::OpenBuildMenu()
     BuildMenuWidget->OnCancelled.AddUniqueDynamic(this, &ThisClass::HandleMenuCancelled);
     BuildMenuWidget->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
     BuildMenuWidget->AddToViewport(10);
-    BuildMenuWidget->SetAvailableTowers(ArcherTowerClass != nullptr, MageTowerClass != nullptr);
+    BuildMenuWidget->SetAvailableTowers(bCanBuildArcher, bCanBuildMage);
     PositionBuildMenu();
     if (!BuildMenuWidget) return;
     SetGameplayInputMode(true);
@@ -1123,6 +1137,15 @@ void ARaidIsComingPlayerController::SelectLight(ASearchlightZone* Zone)
         It->SetHighlight(bActive, false);
         if (IsValid(It->Light)) It->Light->SetPlayerControl(bActive);
     }
+
+    // The camera rig already orbits the Capitol. Selecting its searchlight must
+    // restore the original view, rather than pan to the ground beneath the tower.
+    if (Zone->Number == 1)
+    {
+        if (LightCameraOffset.IsValid()) LightCameraOffset->ClearOffset();
+        return;
+    }
+
     if (!LightCameraOffset.IsValid() && PlayerCameraManager)
         LightCameraOffset = Cast<USearchlightCameraOffset>(
             PlayerCameraManager->AddNewCameraModifier(USearchlightCameraOffset::StaticClass()));
