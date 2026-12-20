@@ -37,6 +37,7 @@ public:
     float BaseRadius = 130.f;
     double FixedOutlineRadius = 0.0;
     void SetHighlight(bool bSelected, bool bPreview);
+    void SetAimOutlineVisible(bool bVisible);
     bool Build(URICMoneyComponent& Money);
 
 protected:
@@ -44,6 +45,7 @@ protected:
 
 private:
     bool bIsSelected = false;
+    bool bShowAimOutline = false;
 
     UFUNCTION()
     void HandleNightStateChanged(bool bNight);

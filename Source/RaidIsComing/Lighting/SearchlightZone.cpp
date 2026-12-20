@@ -176,12 +176,20 @@ void ASearchlightZone::SetHighlight(bool bSelected, bool bPreview)
             ? FLinearColor(.05f, 2.f, 4.f) : FLinearColor(.28f, .32f, .36f));
     if (!bBuilt) Ring->SetVisibility(bPreview);
 }
+
+void ASearchlightZone::SetAimOutlineVisible(bool bVisible)
+{
+    if (bShowAimOutline == bVisible) return;
+    bShowAimOutline = bVisible;
+    Ring->SetVisibility(bVisible && IsValid(Light) && Light->IsLightActive());
+}
+
 void ASearchlightZone::HandleNightStateChanged(bool bNight)
 {
     const bool bCapitolRing = IsValid(Light) && Light->UsesCapitolCoverageRing();
     Pad->SetVisibility(bNight && !bCapitolRing && bIsSelected && SelectionMaterial != nullptr);
     Label->SetVisibility(!bNight || !bCapitolRing);
-    Ring->SetVisibility(bNight && IsValid(Light) && (bIsSelected || bCapitolRing));
+    Ring->SetVisibility(bNight && IsValid(Light) && bShowAimOutline);
 }
 bool ASearchlightZone::Build(URICMoneyComponent& Money)
 {
@@ -228,6 +236,7 @@ bool ASearchlightZone::Build(URICMoneyComponent& Money)
     const FBoxSphereBounds Bounds = NewLight->TowerMesh->Bounds;
     BaseRadius = FMath::Max(BaseRadius, float(Bounds.BoxExtent.Size2D()) * 1.25f);
     Light = NewLight;
+    NewLight->ZoneMarker = this;
     RebuildOutline();
     RICSoundEffects::PlayAt(*NewLight, RICSoundEffects::EEffect::Construction);
     return true;

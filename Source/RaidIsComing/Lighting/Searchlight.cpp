@@ -13,6 +13,7 @@
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SpotLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/MeshComponent.h"
 #include "Components/ShapeComponent.h"
@@ -23,6 +24,10 @@
 #include "Kismet/GameplayStatics.h"
 #include "Engine/World.h"
 #include "Engine/EngineTypes.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Materials/MaterialInterface.h"
+#include "ProceduralMeshComponent.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace SearchlightGeometry
 {
@@ -226,6 +231,10 @@ ASearchlight::ASearchlight()
     SpotLight->SetRelativeLocation(FVector(0.0f, 0.0f, 400.0f));
     SpotLight->SetRelativeRotation(FRotator(-45.0f, 0.0f, 0.0f));
     SpotLight->SetVisibility(false);
+
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Beam(
+        TEXT("/Game/Assets/Level/M_CapitolBeam.M_CapitolBeam"));
+    CapitolBeamMaterial = Beam.Object;
 }
 
 void ASearchlight::OnConstruction(const FTransform& Transform)
@@ -246,7 +255,6 @@ void ASearchlight::BeginPlay()
         PositionCapitolBeam(Base, BaseRadius);
         SpotLight->SetCastShadows(false);
     }
-    if (bUseCapitolCoverageRing) SpotLight->SetWorldRotation(FRotator(-90.f, 0.f, 0.f));
     ApplySettings();
     double FixedOutlineRadius = 0.0;
     if (bUseCapitolCoverageRing)
@@ -263,10 +271,26 @@ void ASearchlight::BeginPlay()
             FixedOutlineRadius = Radius;
             GroundZ = It->GetActorLocation().Z;
         }
+        const double Height = FMath::Max(1.0, GetBeamOrigin().Z - GroundZ);
         if (FixedOutlineRadius > 0.0)
         {
-            const double Height = GetBeamOrigin().Z - GroundZ;
             SpotLight->SetAttenuationRadius(FMath::Sqrt(FMath::Square(FixedOutlineRadius) + FMath::Square(Height)));
+        }
+        const double SweepRadius = GetGroundCoverageRadius(GroundZ);
+        if (SweepRadius > 0.0)
+            FixedPitch = -FMath::RadiansToDegrees(FMath::Atan2(Height, SweepRadius * 0.36));
+        FixedPitch = FMath::Clamp(FixedPitch, -89.f, -1.f);
+        SpotLight->SetWorldRotation(FRotator(FixedPitch, SpotLight->GetComponentRotation().Yaw, 0.f));
+        CreateCapitolBeamVisual(GroundZ);
+        SpotLight->SetVolumetricScatteringIntensity(2.f);
+        for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It; ++It)
+        {
+            if (auto* Fog = It->GetComponent())
+            {
+                CapitolFog = Fog;
+                bHadVolumetricFog = Fog->bEnableVolumetricFog;
+                break;
+            }
         }
     }
     bPlayerControlled = ZoneNumber == 1;
@@ -288,6 +312,7 @@ void ASearchlight::BeginPlay()
             Marker->BeamRange = SpotLight->AttenuationRadius;
             Marker->FixedOutlineRadius = FixedOutlineRadius;
             Marker->FinishSpawning(MarkerTransform);
+            ZoneMarker = Marker;
         }
     }
 
@@ -310,6 +335,7 @@ void ASearchlight::BeginPlay()
 
 void ASearchlight::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    if (auto* Fog = CapitolFog.Get()) Fog->SetVolumetricFog(bHadVolumetricFog);
     if (IsValid(DayNightManager))
     {
         DayNightManager->OnNightStateChanged.RemoveDynamic(this, &ASearchlight::HandleNightStateChanged);
@@ -359,9 +385,9 @@ void ASearchlight::UpdateAimFromCursor()
 void ASearchlight::ApplySettings()
 {
     SpotLight->SetIntensity(FMath::Max(0.0f, LightIntensity));
-    SpotLight->SetLightColor(LightColor);
-    const float Angle = bUseCapitolCoverageRing ? 89.0f : FMath::Clamp(ConeHalfAngle, 1.0f, 80.0f);
-    SpotLight->SetInnerConeAngle(bUseCapitolCoverageRing ? 88.5f : Angle * 0.7f);
+    SpotLight->SetLightColor(bUseCapitolCoverageRing ? FLinearColor(1.0f, 0.64f, 0.33f) : LightColor);
+    const float Angle = bUseCapitolCoverageRing ? 22.0f : FMath::Clamp(ConeHalfAngle, 1.0f, 80.0f);
+    SpotLight->SetInnerConeAngle(Angle * 0.7f);
     SpotLight->SetOuterConeAngle(Angle);
     SpotLight->SetAttenuationRadius(FMath::Max(1.0f, bUseCapitolSearchlight ? CapitolBeamRange : MaxRange));
 }
@@ -412,9 +438,7 @@ double ASearchlight::GetGroundCoverageRadius(double GroundZ) const
     const double Height = GetBeamOrigin().Z - GroundZ;
     const double Range = SpotLight->AttenuationRadius;
     if (Height <= 0.0 || Height >= Range) return 0.0;
-    const double RangeRadius = FMath::Sqrt(Range * Range - Height * Height);
-    if (!bUseCapitolCoverageRing) return RangeRadius;
-    return FMath::Min(RangeRadius, Height * FMath::Tan(SpotLight->GetClampedConeAngles().Y));
+    return FMath::Sqrt(Range * Range - Height * Height);
 }
 
 bool ASearchlight::IsLightActive() const
@@ -429,6 +453,10 @@ void ASearchlight::RefreshActivation()
     const bool bEnable = IsValid(DayNightManager)
         && DayNightManager->IsNight() && LightIntensity > 0.0f;
     SpotLight->SetVisibility(bEnable);
+    if (CapitolBeamVisual) CapitolBeamVisual->SetVisibility(bEnable);
+    if (!bEnable)
+        if (auto* Marker = ZoneMarker.Get()) Marker->SetAimOutlineVisible(false);
+    if (auto* Fog = CapitolFog.Get()) Fog->SetVolumetricFog(bEnable || bHadVolumetricFog);
     SetActorTickEnabled(bEnable);
 }
 
@@ -454,6 +482,14 @@ void ASearchlight::SetAimLocation(FVector WorldLocation)
     }
 }
 
+void ASearchlight::SetPlayerControl(bool bSelected)
+{
+    bPlayerControlled = bSelected;
+    bHasAimLocation = false;
+    if (!bSelected)
+        if (auto* Marker = ZoneMarker.Get()) Marker->SetAimOutlineVisible(false);
+}
+
 void ASearchlight::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
@@ -462,8 +498,76 @@ void ASearchlight::Tick(float DeltaSeconds)
         RefreshActivation();
         return;
     }
+    const FQuat PreviousRotation = SpotLight->GetComponentQuat();
     UpdateBeamRotation(DeltaSeconds);
+    if (auto* Marker = ZoneMarker.Get())
+        Marker->SetAimOutlineVisible(bPlayerControlled &&
+            PreviousRotation.AngularDistance(SpotLight->GetComponentQuat()) > FMath::DegreesToRadians(0.02));
+    FaceBeamToCamera();
     RevealEnemiesInBeam();
+}
+
+void ASearchlight::CreateCapitolBeamVisual(double GroundZ)
+{
+    if (!CapitolBeamMaterial) return;
+    const double Downward = -SpotLight->GetForwardVector().Z;
+    const double Height = GetBeamOrigin().Z - GroundZ;
+    if (Downward <= UE_SMALL_NUMBER || Height <= 0.0) return;
+
+    const double Length = FMath::Min(double(SpotLight->AttenuationRadius), Height / Downward);
+    const double Spread = FMath::Tan(SpotLight->GetClampedConeAngles().Y) * 0.65;
+    constexpr double LengthSamples[] = {0.0, 0.04, 0.16, 0.50, 0.82, 1.0};
+    constexpr float LengthOpacity[] = {0.80f, 0.73f, 0.50f, 0.28f, 0.12f, 0.f};
+    constexpr double WidthSamples[] = {-1.0, -0.6, 0.0, 0.6, 1.0};
+    constexpr float WidthOpacity[] = {0.f, 0.24f, 1.f, 0.24f, 0.f};
+
+    TArray<FVector> Vertices;
+    TArray<int32> Triangles;
+    TArray<FLinearColor> Colors;
+    const FLinearColor BeamTint = SpotLight->GetLightColor();
+    const int32 Columns = UE_ARRAY_COUNT(WidthSamples);
+    for (int32 Row = 0; Row < UE_ARRAY_COUNT(LengthSamples); ++Row)
+    {
+        const double Distance = Length * LengthSamples[Row];
+        const double HalfWidth = 6.0 + Distance * Spread;
+        for (int32 Column = 0; Column < Columns; ++Column)
+        {
+            Vertices.Add(FVector(Distance, HalfWidth * WidthSamples[Column], 0.0));
+            FLinearColor Color = BeamTint;
+            Color.A = LengthOpacity[Row] * WidthOpacity[Column];
+            Colors.Add(Color);
+            if (Row == 0 || Column == 0) continue;
+            const int32 Corner = Vertices.Num() - 1;
+            Triangles.Append({Corner - Columns - 1, Corner - Columns, Corner,
+                Corner - Columns - 1, Corner, Corner - 1});
+        }
+    }
+
+    CapitolBeamVisual = NewObject<UProceduralMeshComponent>(this, TEXT("CapitolBeamVisual"));
+    AddInstanceComponent(CapitolBeamVisual);
+    CapitolBeamVisual->SetupAttachment(SpotLight);
+    CapitolBeamVisual->SetAbsolute(false, false, true);
+    CapitolBeamVisual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    CapitolBeamVisual->SetCanEverAffectNavigation(false);
+    CapitolBeamVisual->SetCastShadow(false);
+    CapitolBeamVisual->SetVisibility(false);
+    CapitolBeamVisual->SetMaterial(0, CapitolBeamMaterial);
+    CapitolBeamVisual->CreateMeshSection_LinearColor(0, Vertices, Triangles, {}, {}, Colors, {}, false, false);
+    CapitolBeamVisual->RegisterComponent();
+}
+
+void ASearchlight::FaceBeamToCamera()
+{
+    if (!CapitolBeamVisual) return;
+    const auto* Controller = GetWorld()->GetFirstPlayerController();
+    if (!Controller) return;
+    FVector EyePosition;
+    FRotator EyeRotation;
+    Controller->GetPlayerViewPoint(EyePosition, EyeRotation);
+    const FVector LocalEye = SpotLight->GetComponentTransform().InverseTransformPositionNoScale(EyePosition);
+    if (FMath::Square(LocalEye.Y) + FMath::Square(LocalEye.Z) <= UE_SMALL_NUMBER) return;
+    const double Roll = FMath::Atan2(-LocalEye.Y, LocalEye.Z);
+    CapitolBeamVisual->SetRelativeRotation(FQuat(FVector::ForwardVector, Roll));
 }
 
 void ASearchlight::RevealEnemiesInBeam()
@@ -512,7 +616,7 @@ void ASearchlight::UpdateBeamRotation(float DeltaSeconds)
     const FVector Direction = AimLocation - SpotLight->GetComponentLocation();
     FRotator CurrentRotation = SpotLight->GetComponentRotation();
     FRotator TargetRotation = CurrentRotation;
-    if (bRotateOnlyHorizontally && !bUseCapitolSearchlight)
+    if (bUseCapitolCoverageRing || (bRotateOnlyHorizontally && !bUseCapitolSearchlight))
     {
         // Near the tower center the cursor has no stable azimuth: retain yaw.
         if (Direction.SizeSquared2D() > 1.0)
@@ -530,10 +634,9 @@ void ASearchlight::UpdateBeamRotation(float DeltaSeconds)
         if (Direction.IsNearlyZero()) return;
         TargetRotation = Direction.Rotation();
     }
-    if (bUseCapitolSearchlight)
+    if (bUseCapitolSearchlight && !bUseCapitolCoverageRing)
     {
-        const double MinPitch = bUseCapitolCoverageRing ? -90.0 : CapitolMinPitch;
-        TargetRotation.Pitch = FMath::Clamp<double>(TargetRotation.Pitch, MinPitch, 0.0);
+        TargetRotation.Pitch = FMath::Clamp<double>(TargetRotation.Pitch, CapitolMinPitch, 0.0);
         if (Direction.SizeSquared2D() <= 1.0) TargetRotation.Yaw = CurrentRotation.Yaw;
         SpotLight->SetWorldRotation(FMath::RInterpTo(CurrentRotation, TargetRotation, DeltaSeconds, 18.0f));
         return;

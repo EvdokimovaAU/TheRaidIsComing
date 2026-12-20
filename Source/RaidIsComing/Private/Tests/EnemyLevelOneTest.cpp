@@ -19,6 +19,7 @@
 #include "NavigationSystem.h"
 #include "NavigationData.h"
 #include "NavigationPath.h"
+#include "ProceduralMeshComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -231,7 +232,8 @@ private:
         const double Radius = Light->GetGroundCoverageRadius(GroundZ);
         Test->TestTrue(TEXT("Capitol floodlight ends at the outer build ring"), FMath::IsNearlyEqual(Radius, OuterRingRadius, 1.0));
         const FRotator StartingRotation = Light->SpotLight->GetComponentRotation();
-        Test->TestTrue(TEXT("Capitol floodlight starts facing down"), Light->SpotLight->GetForwardVector().Equals(-FVector::UpVector));
+        Test->TestTrue(TEXT("Capitol uses a narrow downward beam"), StartingRotation.Pitch < 0.0 &&
+            StartingRotation.Pitch > -60.0 && Light->SpotLight->OuterConeAngle < 25.0);
         for (TActorIterator<ARICBuilding> It(World); It; ++It)
             if (It->BuildingType == ERICBuildingType::Capitol)
             {
@@ -247,14 +249,34 @@ private:
         const bool bPreviousNight = Cycle->bIsNight;
         Cycle->bIsNight = true;
         Light->SetActivationRequested(true);
+        auto* BeamVisual = Light->FindComponentByClass<UProceduralMeshComponent>();
+        if (Test->TestNotNull(TEXT("Capitol has a visible light shaft"), BeamVisual))
+        {
+            const auto* Section = BeamVisual->GetProcMeshSection(0);
+            Test->TestTrue(TEXT("Light shaft is attached at the upper tower lamp"),
+                BeamVisual->IsVisible() && BeamVisual->GetAttachParent() == Light->SpotLight &&
+                BeamVisual->GetComponentLocation().Equals(Origin) && BeamVisual->GetMaterial(0));
+            Test->TestTrue(TEXT("The shaft starts at the lamp with visible opacity"),
+                Section && Section->ProcVertexBuffer.IsValidIndex(2) &&
+                Section->ProcVertexBuffer[2].Position.IsNearlyZero() && Section->ProcVertexBuffer[2].Color.A >= 190);
+            if (Section && Section->ProcVertexBuffer.IsValidIndex(2))
+            {
+                const FLinearColor LightTint = Light->SpotLight->GetLightColor();
+                const FColor ShaftTint = Section->ProcVertexBuffer[2].Color;
+                const FColor ExpectedTint = LightTint.ToFColor(false);
+                Test->TestTrue(TEXT("Light and visible shaft share the same warm tint"),
+                    LightTint.R > LightTint.G && LightTint.G > LightTint.B &&
+                    ShaftTint.R == ExpectedTint.R && ShaftTint.G == ExpectedTint.G && ShaftTint.B == ExpectedTint.B);
+            }
+        }
         Site->SetHighlight(true, false);
         const auto* Pad = Cast<UStaticMeshComponent>(Site->GetDefaultSubobjectByName(TEXT("Pad")));
         Test->TestTrue(TEXT("Selected Capitol searchlight has no filled ground circle at night"),
             Pad && !Pad->IsVisible());
         Site->SetHighlight(false, false);
         const auto* Ring = Site->FindComponentByClass<UInstancedStaticMeshComponent>();
-        Test->TestTrue(TEXT("Night coverage outline is visible without selecting the light"),
-            Ring && Ring->IsVisible() && Ring->GetInstanceCount() > 0);
+        Test->TestTrue(TEXT("A stationary searchlight hides its coverage outline"),
+            Ring && !Ring->IsVisible() && Ring->GetInstanceCount() > 0);
         FTransform RingSegment;
         if (Ring && Ring->GetInstanceTransform(0, RingSegment, true))
         {
@@ -271,31 +293,40 @@ private:
         Volume->ComponentTags.Add(TEXT("SearchlightVolume"));
         Volume->RegisterComponent();
         const FVector GroundCenter(Origin.X, Origin.Y, GroundZ);
-        for (const FVector& Direction : {FVector::ForwardVector, -FVector::ForwardVector,
-            FVector::RightVector, -FVector::RightVector})
-        {
-            Probe->SetActorLocation(GroundCenter + Direction * (Radius * 0.95));
-            Test->TestTrue(TEXT("Light reaches the inside of the ring in every direction"), Light->IsActorIlluminated(Probe));
-            Probe->SetActorLocation(GroundCenter + Direction * (Radius * 1.05));
-            Test->TestFalse(TEXT("Light stops outside the ring"), Light->IsActorIlluminated(Probe));
-        }
+        const FVector Forward = Light->SpotLight->GetForwardVector().GetSafeNormal2D();
+        const FVector Side = FVector::CrossProduct(FVector::UpVector, Forward);
+        Probe->SetActorLocation(GroundCenter + Forward * (Radius * 0.22));
+        Test->TestTrue(TEXT("The beam illuminates the ground nearer the Capitol"), Light->IsActorIlluminated(Probe));
+        Probe->SetActorLocation(GroundCenter + Forward * (Radius * 0.95));
+        Test->TestTrue(TEXT("The directed beam reaches the outer ring in front of it"), Light->IsActorIlluminated(Probe));
+        Probe->SetActorLocation(GroundCenter + Side * (Radius * 0.75));
+        Test->TestFalse(TEXT("The beam does not light the adjacent quarter of the ring"), Light->IsActorIlluminated(Probe));
+        Probe->SetActorLocation(GroundCenter + Forward * (Radius * 1.05));
+        Test->TestFalse(TEXT("Light stops outside the ring"), Light->IsActorIlluminated(Probe));
         const bool bFollowMouse = Light->bFollowMouseCursor;
         Light->bFollowMouseCursor = false;
         Light->SetPlayerControl(false);
-        Light->SetAimLocation(GroundCenter + FVector::ForwardVector * (Radius * 0.8));
+        Light->SetAimLocation(GroundCenter + Side * (Radius * 0.8));
         Light->Tick(0.25f);
         Test->TestTrue(TEXT("An unselected Capitol floodlight retains its aim"),
             Light->SpotLight->GetComponentRotation().Equals(StartingRotation));
         Light->SetPlayerControl(true);
-        Light->SetAimLocation(GroundCenter + FVector::ForwardVector * (Radius * 0.8));
-        Light->Tick(0.25f);
+        Light->SetAimLocation(GroundCenter + Side * (Radius * 0.8));
+        Light->Tick(2.f);
         Test->TestTrue(TEXT("Selecting and aiming the Capitol floodlight turns its beam"),
-            Light->SpotLight->GetForwardVector().X > 0.5);
-        Light->SetAimLocation(Origin + FVector(500.0, 0.0, 1000.0));
-        Light->Tick(0.25f);
-        Test->TestTrue(TEXT("The Capitol floodlight cannot aim above the horizon"),
-            Light->SpotLight->GetForwardVector().Z <= KINDA_SMALL_NUMBER);
-        Probe->SetActorLocation(GroundCenter + FVector::ForwardVector * (Radius * 1.05));
+            FVector::DotProduct(Light->SpotLight->GetForwardVector().GetSafeNormal2D(), Side) > 0.99);
+        Test->TestTrue(TEXT("The coverage outline is visible while the light turns"), Ring && Ring->IsVisible());
+        Light->SetAimLocation(Origin + Side * 500.0 + FVector::UpVector * 1000.0);
+        Light->Tick(2.f);
+        Test->TestTrue(TEXT("Turning the Capitol light preserves its downward pitch"),
+            FMath::IsNearlyEqual(Light->SpotLight->GetComponentRotation().Pitch, StartingRotation.Pitch, 0.01));
+        Test->TestTrue(TEXT("The coverage outline disappears after the light stops turning"), Ring && !Ring->IsVisible());
+        if (BeamVisual)
+            Test->TestTrue(TEXT("Visible light shaft follows the spotlight as it rotates"),
+                BeamVisual->GetForwardVector().Equals(Light->SpotLight->GetForwardVector()));
+        Probe->SetActorLocation(GroundCenter + Side * (Radius * 0.95));
+        Test->TestTrue(TEXT("The turned beam reaches the newly selected sector"), Light->IsActorIlluminated(Probe));
+        Probe->SetActorLocation(GroundCenter + Side * (Radius * 1.05));
         Test->TestFalse(TEXT("Aimed beam still stops at the outer ring"), Light->IsActorIlluminated(Probe));
         Light->SetPlayerControl(true);
         Light->bFollowMouseCursor = bFollowMouse;

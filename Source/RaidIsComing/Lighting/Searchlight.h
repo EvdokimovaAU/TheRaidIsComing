@@ -6,9 +6,13 @@
 
 class ADayNightManager;
 class APlayerController;
+class ASearchlightZone;
 class USceneComponent;
 class UStaticMeshComponent;
 class USpotLightComponent;
+class UExponentialHeightFogComponent;
+class UMaterialInterface;
+class UProceduralMeshComponent;
 
 UCLASS(Blueprintable)
 class RAIDISCOMING_API ASearchlight : public AActor
@@ -21,11 +25,7 @@ public:
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Searchlight")
     int32 ZoneNumber = 1;
 
-    void SetPlayerControl(bool bSelected)
-    {
-        bPlayerControlled = bSelected;
-        bHasAimLocation = false;
-    }
+    void SetPlayerControl(bool bSelected);
     FVector GetBeamOrigin() const;
     bool UsesCapitolCoverageRing() const { return bUseCapitolCoverageRing; }
     double GetGroundCoverageRadius(double GroundZ) const;
@@ -104,16 +104,26 @@ protected:
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+    friend class ASearchlightZone;
     bool bPlayerControlled = true;
     bool bUseCapitolCoverageRing = false;
+    bool bHadVolumetricFog = false;
     float CapitolMinPitch = -45.f;
     bool bHasAimLocation = false;
     FVector AimLocation = FVector::ZeroVector;
     TWeakObjectPtr<APlayerController> InputPlayerController;
+    TWeakObjectPtr<ASearchlightZone> ZoneMarker;
+    TWeakObjectPtr<UExponentialHeightFogComponent> CapitolFog;
+    UPROPERTY()
+    TObjectPtr<UMaterialInterface> CapitolBeamMaterial;
+    UPROPERTY(Transient)
+    TObjectPtr<UProceduralMeshComponent> CapitolBeamVisual;
 
     void UpdateAimFromCursor();
     void UpdateBeamRotation(float DeltaSeconds);
     void RevealEnemiesInBeam();
+    void CreateCapitolBeamVisual(double GroundZ);
+    void FaceBeamToCamera();
 
     UFUNCTION()
     void HandleNightStateChanged(bool bNight);
