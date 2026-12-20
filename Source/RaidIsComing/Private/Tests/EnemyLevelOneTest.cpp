@@ -7,7 +7,11 @@
 #include "AI/WaveManager.h"
 #include "AI/EnemyCombatNavigation.h"
 #include "Construction/RICBuilding.h"
+#include "Construction/RICBuildZone.h"
 #include "UI/RICOverheadHealthBar.h"
+#include "Lighting/DayNightManager.h"
+#include "Lighting/Searchlight.h"
+#include "Lighting/SearchlightZone.h"
 #include "Engine/World.h"
 #include "Engine/TargetPoint.h"
 #include "EngineUtils.h"
@@ -16,7 +20,10 @@
 #include "NavigationData.h"
 #include "NavigationPath.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/BoxComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Animation/AnimInstance.h"
 
@@ -31,6 +38,7 @@ public:
         if (Start < 0.f)
         {
             Start = World->GetTimeSeconds();
+            CheckCapitolFloodlight(World);
             for (TActorIterator<ARICBuilding> It(World); It; ++It)
             {
                 if (It->BuildingType != ERICBuildingType::Capitol) continue;
@@ -196,6 +204,108 @@ public:
         return true;
     }
 private:
+    void CheckCapitolFloodlight(UWorld* World)
+    {
+        ASearchlightZone* Site = nullptr;
+        for (TActorIterator<ASearchlightZone> It(World); It; ++It)
+            if (It->Number == 1 && IsValid(It->Light)) { Site = *It; break; }
+        if (!Test->TestNotNull(TEXT("Level_1 has the Capitol searchlight"), Site)) return;
+        auto* Light = Site->Light.Get();
+        Test->TestTrue(TEXT("Capitol floodlight uses the coverage ring on Level_1"), Light->UsesCapitolCoverageRing());
+        const FVector Origin = Light->GetBeamOrigin();
+        double GroundZ = Site->GetActorLocation().Z;
+        double OuterRingRadius = 0.0;
+        for (TActorIterator<ARICBuildZone> It(World); It; ++It)
+        {
+            if (It->ZoneShape != ERICBuildZoneShape::RingSector) continue;
+            const FVector Scale = It->GetActorScale3D().GetAbs();
+            const double PlotRadius = It->OuterRadius * FMath::Max(Scale.X, Scale.Y);
+            if (PlotRadius > OuterRingRadius && FVector::Dist2D(It->GetActorLocation(), Origin) <= PlotRadius * 0.05)
+            {
+                OuterRingRadius = PlotRadius;
+                GroundZ = It->GetActorLocation().Z;
+            }
+        }
+        Test->TestTrue(TEXT("Level_1 defines an outer build ring around the Capitol"), OuterRingRadius > 0.0);
+        Test->TestEqual(TEXT("Capitol outline uses the outer build ring radius"), Site->FixedOutlineRadius, OuterRingRadius);
+        const double Radius = Light->GetGroundCoverageRadius(GroundZ);
+        Test->TestTrue(TEXT("Capitol floodlight ends at the outer build ring"), FMath::IsNearlyEqual(Radius, OuterRingRadius, 1.0));
+        const FRotator StartingRotation = Light->SpotLight->GetComponentRotation();
+        Test->TestTrue(TEXT("Capitol floodlight starts facing down"), Light->SpotLight->GetForwardVector().Equals(-FVector::UpVector));
+        for (TActorIterator<ARICBuilding> It(World); It; ++It)
+            if (It->BuildingType == ERICBuildingType::Capitol)
+            {
+                const double Roof = It->BuildingMesh->Bounds.GetBox().Max.Z;
+                Test->TestTrue(TEXT("Light originates just above the Capitol roof"), Origin.Z >= Roof && Origin.Z - Roof < 25.0);
+                break;
+            }
+        Test->AddInfo(FString::Printf(TEXT("Capitol light: roof source %s, ground circle radius %.1f cm"),
+            *Origin.ToString(), Radius));
+
+        auto* Cycle = Light->DayNightManager.Get();
+        if (!Test->TestNotNull(TEXT("Capitol floodlight has a day/night controller"), Cycle)) return;
+        const bool bPreviousNight = Cycle->bIsNight;
+        Cycle->bIsNight = true;
+        Light->SetActivationRequested(true);
+        Site->SetHighlight(true, false);
+        const auto* Pad = Cast<UStaticMeshComponent>(Site->GetDefaultSubobjectByName(TEXT("Pad")));
+        Test->TestTrue(TEXT("Selected Capitol searchlight has no filled ground circle at night"),
+            Pad && !Pad->IsVisible());
+        Site->SetHighlight(false, false);
+        const auto* Ring = Site->FindComponentByClass<UInstancedStaticMeshComponent>();
+        Test->TestTrue(TEXT("Night coverage outline is visible without selecting the light"),
+            Ring && Ring->IsVisible() && Ring->GetInstanceCount() > 0);
+        FTransform RingSegment;
+        if (Ring && Ring->GetInstanceTransform(0, RingSegment, true))
+        {
+            const double OutlineRadius = FVector::Dist2D(RingSegment.GetLocation(), Origin);
+            Test->TestTrue(TEXT("Thin ring geometry follows the actual lighting boundary"),
+                FMath::IsNearlyEqual(OutlineRadius, OuterRingRadius, 1.0) && RingSegment.GetScale3D().Y < 0.10);
+        }
+
+        auto* Probe = World->SpawnActor<AActor>();
+        auto* Volume = NewObject<UBoxComponent>(Probe);
+        Probe->SetRootComponent(Volume);
+        Volume->SetBoxExtent(FVector(1.0));
+        Volume->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Volume->ComponentTags.Add(TEXT("SearchlightVolume"));
+        Volume->RegisterComponent();
+        const FVector GroundCenter(Origin.X, Origin.Y, GroundZ);
+        for (const FVector& Direction : {FVector::ForwardVector, -FVector::ForwardVector,
+            FVector::RightVector, -FVector::RightVector})
+        {
+            Probe->SetActorLocation(GroundCenter + Direction * (Radius * 0.95));
+            Test->TestTrue(TEXT("Light reaches the inside of the ring in every direction"), Light->IsActorIlluminated(Probe));
+            Probe->SetActorLocation(GroundCenter + Direction * (Radius * 1.05));
+            Test->TestFalse(TEXT("Light stops outside the ring"), Light->IsActorIlluminated(Probe));
+        }
+        const bool bFollowMouse = Light->bFollowMouseCursor;
+        Light->bFollowMouseCursor = false;
+        Light->SetPlayerControl(false);
+        Light->SetAimLocation(GroundCenter + FVector::ForwardVector * (Radius * 0.8));
+        Light->Tick(0.25f);
+        Test->TestTrue(TEXT("An unselected Capitol floodlight retains its aim"),
+            Light->SpotLight->GetComponentRotation().Equals(StartingRotation));
+        Light->SetPlayerControl(true);
+        Light->SetAimLocation(GroundCenter + FVector::ForwardVector * (Radius * 0.8));
+        Light->Tick(0.25f);
+        Test->TestTrue(TEXT("Selecting and aiming the Capitol floodlight turns its beam"),
+            Light->SpotLight->GetForwardVector().X > 0.5);
+        Light->SetAimLocation(Origin + FVector(500.0, 0.0, 1000.0));
+        Light->Tick(0.25f);
+        Test->TestTrue(TEXT("The Capitol floodlight cannot aim above the horizon"),
+            Light->SpotLight->GetForwardVector().Z <= KINDA_SMALL_NUMBER);
+        Probe->SetActorLocation(GroundCenter + FVector::ForwardVector * (Radius * 1.05));
+        Test->TestFalse(TEXT("Aimed beam still stops at the outer ring"), Light->IsActorIlluminated(Probe));
+        Light->SetPlayerControl(true);
+        Light->bFollowMouseCursor = bFollowMouse;
+        Light->SpotLight->SetWorldRotation(StartingRotation);
+        Probe->Destroy();
+        Cycle->bIsNight = bPreviousNight;
+        Light->SetActivationRequested(true);
+        Site->SetHighlight(true, false);
+    }
+
     FAutomationTestBase* Test;
     TWeakObjectPtr<AEnemyMageAI> Mage;
     TWeakObjectPtr<AEnemySwordsmanAI> Original;

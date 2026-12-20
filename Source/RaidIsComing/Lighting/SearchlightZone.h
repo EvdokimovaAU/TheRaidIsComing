@@ -35,6 +35,7 @@ public:
     TObjectPtr<ASearchlight> Light;
 
     float BaseRadius = 130.f;
+    double FixedOutlineRadius = 0.0;
     void SetHighlight(bool bSelected, bool bPreview);
     bool Build(URICMoneyComponent& Money);
 

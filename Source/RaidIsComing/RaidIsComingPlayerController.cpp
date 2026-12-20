@@ -230,9 +230,7 @@ void ARaidIsComingPlayerController::BeginPlay()
         if (UGameplayStatics::GetCurrentLevelName(this) == TEXT("Level_1"))
         {
             for (TActorIterator<ADayNightManager> It(GetWorld()); It; ++It)
-            {
                 It->OnNightStateChanged.AddUniqueDynamic(this, &ThisClass::ShowSearchlightTraining);
-            }
         }
         for (TObjectIterator<UWidgetComponent> Widget; Widget; ++Widget)
         {
@@ -311,34 +309,22 @@ void ARaidIsComingPlayerController::ShowSearchlightTraining(bool bNight)
     if (!bNight || !IsValid(IntroTraining)) return;
     if (!IntroTraining->IsInViewport()) IntroTraining->AddToViewport();
     IntroTraining->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-    // The Projector animations use the Shift key, mouse image and movement arrow.
-    const TSet<FName> SearchlightHintNames = {
-        TEXT("Shift"), TEXT("Empty"), TEXT("Indicator")
-    };
+    const TSet<FName> SearchlightHintNames = {TEXT("Shift"), TEXT("Empty"), TEXT("Indicator")};
     TArray<UWidget*> TrainingWidgets;
     IntroTraining->WidgetTree->GetAllWidgets(TrainingWidgets);
     for (UWidget* Widget : TrainingWidgets)
     {
         if (!SearchlightHintNames.Contains(Widget->GetFName()) && !Widget->IsA<UPanelWidget>())
-        {
             Widget->RemoveFromParent();
-        }
     }
-    // Update the original Blueprint immediately instead of waiting for its timer.
     if (UFunction* CheckNight = IntroTraining->FindFunction(TEXT("CheckNight"));
         CheckNight && CheckNight->ParmsSize == 0)
     {
         IntroTraining->ProcessEvent(CheckNight, nullptr);
     }
     for (const FName& HintName : SearchlightHintNames)
-    {
         if (UWidget* Hint = IntroTraining->GetWidgetFromName(HintName))
-        {
             Hint->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-            UE_LOG(LogTemp, Log, TEXT("[Training] Searchlight visual: %s"), *Hint->GetName());
-        }
-    }
-    UE_LOG(LogTemp, Log, TEXT("[Training] Restored %s for searchlight"), *IntroTraining->GetClass()->GetName());
 }
 
 void ARaidIsComingPlayerController::OnConstructionClick()

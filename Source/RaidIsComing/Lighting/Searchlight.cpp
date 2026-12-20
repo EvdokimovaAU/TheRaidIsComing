@@ -8,6 +8,7 @@
 #include "Engine/OverlapResult.h"
 #include "InputCoreTypes.h"
 #include "Construction/RICBuilding.h"
+#include "Construction/RICBuildZone.h"
 #include "EngineUtils.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -19,6 +20,7 @@
 #include "Components/SphereComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
 #include "Engine/World.h"
 #include "Engine/EngineTypes.h"
 
@@ -194,16 +196,15 @@ namespace SearchlightGeometry
 static TOptional<SearchlightGeometry::FBeam> MakeSearchlightBeam(const USpotLightComponent& Light)
 {
     const double Range = Light.AttenuationRadius;
-    const double Angle = Light.OuterConeAngle;
+    const double Radians = Light.GetClampedConeAngles().Y;
     if (!FMath::IsFinite(Range) || Range <= 0.0
-        || !FMath::IsFinite(Angle) || Angle <= 0.0 || Angle >= 90.0)
+        || !FMath::IsFinite(Radians) || Radians <= 0.0 || Radians >= UE_HALF_PI)
     {
         return {};
     }
     const FVector Origin = Light.GetComponentLocation();
     const FVector Axis = Light.GetForwardVector().GetSafeNormal();
     if (Origin.ContainsNaN() || Axis.ContainsNaN() || Axis.IsNearlyZero()) return {};
-    const double Radians = FMath::DegreesToRadians(Angle);
     return SearchlightGeometry::FBeam{Origin, Axis, Range, FMath::Cos(Radians),
         FMath::Sin(Radians), 0.01 / Range}; // Contact tolerance in normalized units.
 }
@@ -236,6 +237,8 @@ void ASearchlight::OnConstruction(const FTransform& Transform)
 void ASearchlight::BeginPlay()
 {
     Super::BeginPlay();
+    bUseCapitolCoverageRing = bUseCapitolSearchlight && ZoneNumber == 1 &&
+        UGameplayStatics::GetCurrentLevelName(this) == TEXT("Level_1");
     FVector Base = GetActorLocation();
     float BaseRadius = 130.f;
     if (bUseCapitolSearchlight)
@@ -243,7 +246,29 @@ void ASearchlight::BeginPlay()
         PositionCapitolBeam(Base, BaseRadius);
         SpotLight->SetCastShadows(false);
     }
+    if (bUseCapitolCoverageRing) SpotLight->SetWorldRotation(FRotator(-90.f, 0.f, 0.f));
     ApplySettings();
+    double FixedOutlineRadius = 0.0;
+    if (bUseCapitolCoverageRing)
+    {
+        double GroundZ = Base.Z;
+        for (TActorIterator<ARICBuildZone> It(GetWorld()); It; ++It)
+        {
+            if (It->ZoneShape != ERICBuildZoneShape::RingSector) continue;
+            const FVector Scale = It->GetActorScale3D().GetAbs();
+            const double Radius = It->OuterRadius * FMath::Max(Scale.X, Scale.Y);
+            // Only concentric sectors describe the build rings around the Capitol.
+            if (Radius <= FixedOutlineRadius || FVector::Dist2D(Base, It->GetActorLocation()) > Radius * 0.05)
+                continue;
+            FixedOutlineRadius = Radius;
+            GroundZ = It->GetActorLocation().Z;
+        }
+        if (FixedOutlineRadius > 0.0)
+        {
+            const double Height = GetBeamOrigin().Z - GroundZ;
+            SpotLight->SetAttenuationRadius(FMath::Sqrt(FMath::Square(FixedOutlineRadius) + FMath::Square(Height)));
+        }
+    }
     bPlayerControlled = ZoneNumber == 1;
     if (!IsValid(DayNightManager))
     {
@@ -260,6 +285,8 @@ void ASearchlight::BeginPlay()
             Marker->BaseRadius = BaseRadius;
             Marker->Number = 1;
             Marker->Light = this;
+            Marker->BeamRange = SpotLight->AttenuationRadius;
+            Marker->FixedOutlineRadius = FixedOutlineRadius;
             Marker->FinishSpawning(MarkerTransform);
         }
     }
@@ -333,8 +360,8 @@ void ASearchlight::ApplySettings()
 {
     SpotLight->SetIntensity(FMath::Max(0.0f, LightIntensity));
     SpotLight->SetLightColor(LightColor);
-    const float Angle = FMath::Clamp(ConeHalfAngle, 1.0f, 80.0f);
-    SpotLight->SetInnerConeAngle(Angle * 0.7f);
+    const float Angle = bUseCapitolCoverageRing ? 89.0f : FMath::Clamp(ConeHalfAngle, 1.0f, 80.0f);
+    SpotLight->SetInnerConeAngle(bUseCapitolCoverageRing ? 88.5f : Angle * 0.7f);
     SpotLight->SetOuterConeAngle(Angle);
     SpotLight->SetAttenuationRadius(FMath::Max(1.0f, bUseCapitolSearchlight ? CapitolBeamRange : MaxRange));
 }
@@ -348,10 +375,26 @@ void ASearchlight::PositionCapitolBeam(FVector& Base, float& BaseRadius)
             const FBoxSphereBounds Bounds = Building->BuildingMesh->Bounds;
             Base = Bounds.Origin - FVector(0, 0, Bounds.BoxExtent.Z);
             BaseRadius = FMath::Max(130.f, float(Bounds.BoxExtent.Size2D()) * 1.25f);
-            constexpr double RoofClearance = 320.0;
-            SpotLight->SetWorldLocation(Bounds.Origin + FVector(0, 0, Bounds.BoxExtent.Z + RoofClearance));
+            const FName LampSocket(TEXT("SearchlightOrigin"));
+            FVector Lamp = Building->BuildingMesh->GetSocketLocation(LampSocket);
+            if (!Building->BuildingMesh->DoesSocketExist(LampSocket))
+            {
+                Lamp = Bounds.Origin + FVector(0, 0, Bounds.BoxExtent.Z);
+                TInlineComponentArray<UStaticMeshComponent*> Meshes(*Building);
+                for (const auto* Mesh : Meshes)
+                {
+                    if (!IsValid(Mesh) || !Mesh->GetStaticMesh() || !Mesh->IsVisible()) continue;
+                    const double Top = Mesh->Bounds.GetBox().Max.Z;
+                    if (Top > Lamp.Z)
+                        Lamp = FVector(Mesh->Bounds.Origin.X, Mesh->Bounds.Origin.Y, Top);
+                }
+                Lamp.Z += 4.0;
+            }
+            SpotLight->SetWorldLocation(Lamp);
+            Base.X = Lamp.X;
+            Base.Y = Lamp.Y;
             CapitolMinPitch = -FMath::RadiansToDegrees(FMath::Atan2(
-                RoofClearance, FMath::Max(1.0, Bounds.BoxExtent.Size2D())));
+                FMath::Max(1.0, Lamp.Z - Base.Z), FMath::Max(1.0, Bounds.BoxExtent.Size2D())));
             FRotator Rotation = SpotLight->GetComponentRotation();
             Rotation.Pitch = FMath::Clamp<double>(Rotation.Pitch, CapitolMinPitch, 0.0);
             SpotLight->SetWorldRotation(Rotation);
@@ -362,6 +405,16 @@ void ASearchlight::PositionCapitolBeam(FVector& Base, float& BaseRadius)
 FVector ASearchlight::GetBeamOrigin() const
 {
     return SpotLight->GetComponentLocation();
+}
+
+double ASearchlight::GetGroundCoverageRadius(double GroundZ) const
+{
+    const double Height = GetBeamOrigin().Z - GroundZ;
+    const double Range = SpotLight->AttenuationRadius;
+    if (Height <= 0.0 || Height >= Range) return 0.0;
+    const double RangeRadius = FMath::Sqrt(Range * Range - Height * Height);
+    if (!bUseCapitolCoverageRing) return RangeRadius;
+    return FMath::Min(RangeRadius, Height * FMath::Tan(SpotLight->GetClampedConeAngles().Y));
 }
 
 bool ASearchlight::IsLightActive() const
@@ -479,7 +532,8 @@ void ASearchlight::UpdateBeamRotation(float DeltaSeconds)
     }
     if (bUseCapitolSearchlight)
     {
-        TargetRotation.Pitch = FMath::Clamp<double>(TargetRotation.Pitch, CapitolMinPitch, 0.0);
+        const double MinPitch = bUseCapitolCoverageRing ? -90.0 : CapitolMinPitch;
+        TargetRotation.Pitch = FMath::Clamp<double>(TargetRotation.Pitch, MinPitch, 0.0);
         if (Direction.SizeSquared2D() <= 1.0) TargetRotation.Yaw = CurrentRotation.Yaw;
         SpotLight->SetWorldRotation(FMath::RInterpTo(CurrentRotation, TargetRotation, DeltaSeconds, 18.0f));
         return;

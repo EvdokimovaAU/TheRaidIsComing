@@ -27,6 +27,8 @@ public:
         bHasAimLocation = false;
     }
     FVector GetBeamOrigin() const;
+    bool UsesCapitolCoverageRing() const { return bUseCapitolCoverageRing; }
+    double GetGroundCoverageRadius(double GroundZ) const;
     virtual void Tick(float DeltaSeconds) override;
     virtual void OnConstruction(const FTransform& Transform) override;
 
@@ -103,6 +105,7 @@ protected:
 
 private:
     bool bPlayerControlled = true;
+    bool bUseCapitolCoverageRing = false;
     float CapitolMinPitch = -45.f;
     bool bHasAimLocation = false;
     FVector AimLocation = FVector::ZeroVector;
