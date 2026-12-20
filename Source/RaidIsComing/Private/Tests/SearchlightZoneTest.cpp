@@ -52,6 +52,14 @@ bool FSearchlightZoneTest::RunTest(const FString& Parameters)
     View.Location = FVector(110, 220, 1500);
     Camera->ModifyCamera(.016f, View);
     TestTrue(TEXT("Manual pan still applies"), View.Location.Equals(Previous + FVector(10,20,0)));
+
+    Camera->CenterOn(FVector(1200, 900, 0));
+    Camera->ClearOffset();
+    const FVector CapitolCameraLocation(100, 200, 1500);
+    View.Location = CapitolCameraLocation;
+    Camera->ModifyCamera(.016f, View);
+    TestTrue(TEXT("Selecting the central light restores the camera rig and cancels pending pan"),
+        View.Location.Equals(CapitolCameraLocation));
     return true;
 }
 #endif

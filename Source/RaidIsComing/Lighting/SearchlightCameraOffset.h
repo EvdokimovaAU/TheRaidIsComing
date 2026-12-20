@@ -12,6 +12,11 @@ class RAIDISCOMING_API USearchlightCameraOffset : public UCameraModifier
     GENERATED_BODY()
 public:
     void CenterOn(FVector Target) { PendingTarget = Target; }
+    void ClearOffset()
+    {
+        PendingTarget.Reset();
+        Pan = FVector::ZeroVector;
+    }
     virtual bool ModifyCamera(float DeltaTime, FMinimalViewInfo& POV) override
     {
         if (PendingTarget.IsSet())

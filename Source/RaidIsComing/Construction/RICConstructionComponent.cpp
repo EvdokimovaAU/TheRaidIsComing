@@ -733,6 +733,57 @@ bool URICConstructionComponent::FreezePreview(FVector& OutGroundPosition)
     return true;
 }
 
+bool URICConstructionComponent::CanPlaceAt(
+    TSubclassOf<ARICBuilding> BuildingClass, const FVector& GroundPosition) const
+{
+    const UWorld* World = GetWorld();
+    const ARICBuilding* Defaults = BuildingClass.GetDefaultObject();
+    const UStaticMeshComponent* Mesh = GetBuildingMesh(BuildingClass);
+    const URICMoneyComponent* Money = GetOwner()
+        ? GetOwner()->FindComponentByClass<URICMoneyComponent>() : nullptr;
+    if (!World || !Defaults || !Mesh || GroundPosition.ContainsNaN()
+        || Defaults->BuildingType == ERICBuildingType::Barrier
+        || !Money || !Money->CanAfford(Defaults->GetConstructionCost()))
+    {
+        return false;
+    }
+
+    const FVector Scale = Mesh->GetRelativeScale3D();
+    const FBoxSphereBounds Bounds = GetMeshBoundsAtScale(*Mesh, Scale);
+    const FVector2D HalfSize(Bounds.BoxExtent);
+    if (Bounds.Origin.ContainsNaN() || HalfSize.ContainsNaN()
+        || HalfSize.X <= 0.0 || HalfSize.Y <= 0.0)
+    {
+        return false;
+    }
+
+    const FVector Location = GroundPosition - Bounds.Origin
+        + FVector(0.0, 0.0, Bounds.BoxExtent.Z);
+    if (HasBuildingOverlap(Mesh, FTransform(FQuat::Identity, Location, Scale)))
+    {
+        return false;
+    }
+
+    for (TActorIterator<ARICBuildZone> It(World); It; ++It)
+    {
+        const ARICBuildZone* Zone = *It;
+        if (!Zone->IsBuildingAllowed(Defaults->BuildingType)
+            || (!PreviewHighlightTarget.IsExplicitlyNull() && PreviewHighlightTarget.Get() != Zone)
+            || !FMath::IsNearlyEqual(Zone->GetActorLocation().Z, GroundPosition.Z, 0.01))
+        {
+            continue;
+        }
+
+        FVector ValidCenter;
+        if (FindPositionInZone(*Zone, HalfSize, GroundPosition, ValidCenter)
+            && FVector2D(ValidCenter).Equals(FVector2D(GroundPosition), 0.01))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool URICConstructionComponent::TryPlaceAt(
     TSubclassOf<ARICBuilding> BuildingClass, const FVector& GroundPosition)
 {

@@ -47,6 +47,7 @@ public:
 
     // Suspend the existing preview, keeping highlights. Returns the footprint center on the zone plane.
     bool FreezePreview(FVector& OutGroundPosition);
+    bool CanPlaceAt(TSubclassOf<ARICBuilding> BuildingClass, const FVector& GroundPosition) const;
     bool TryPlaceAt(TSubclassOf<ARICBuilding> BuildingClass, const FVector& GroundPosition);
 
     UPROPERTY(BlueprintAssignable, Category = "Construction")
