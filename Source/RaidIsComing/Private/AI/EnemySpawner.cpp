@@ -172,6 +172,14 @@ void AEnemySpawner::HandleWaveStarted(int32 WaveNumber)
             FailSpawning();
             return;
         }
+        if (Swordsmen > 0 && Mages > 0 &&
+            (!SwordsmanClass->IsChildOf(AEnemySwordsmanAI::StaticClass()) ||
+             !MageClass->IsChildOf(AEnemyMageAI::StaticClass())))
+        {
+            UE_LOG(LogTemp, Error, TEXT("[EnemySpawner] Escort pair uses incompatible enemy classes"));
+            FailSpawning();
+            return;
+        }
     }
 
     GetWorldTimerManager().ClearTimer(SpawnTimer);
@@ -206,6 +214,7 @@ void AEnemySpawner::HandleWaveStarted(int32 WaveNumber)
 
     bIsSpawning = true;
     LastSpawnProgressTime = GetWorld()->GetTimeSeconds();
+    bReportedBlockedSpawn = false;
 
     UE_LOG(LogTemp, Warning,
         TEXT("[EnemySpawner] Wave %d | Active groups: %d"),
@@ -246,7 +255,8 @@ bool AEnemySpawner::FindFreeSpawnLocation(
     ATargetPoint* Point,
     TSubclassOf<AEnemyAI> EnemyClass,
     FVector& OutLocation,
-    AEnemyAI* Companion
+    AEnemyAI* Companion,
+    TConstArrayView<FVector> RejectedLocations
 ) const
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(RIC_FindFreeSpawnLocation);
@@ -406,6 +416,10 @@ bool AEnemySpawner::FindFreeSpawnLocation(
         {
             continue;
         }
+        if (RejectedLocations.ContainsByPredicate([&](const FVector& Location)
+        {
+            return SpawnLocation.Equals(Location, 5.0);
+        })) continue;
 
         const bool bTooCloseToEnemy = EnemyCapsules.ContainsByPredicate([&](const FEnemySpawnCapsule& Enemy)
         {
@@ -453,144 +467,94 @@ bool AEnemySpawner::FindFreeSpawnLocation(
     return false;
 }
 
-// SPAWN ONE ENEMY
-
-bool AEnemySpawner::SpawnEnemy(
-    FActiveSpawnGroup& Group,
-    TSubclassOf<AEnemyAI> EnemyClass,
-    int32& RemainingCount,
-    AEnemyAI** OutEnemy
-)
+AEnemyAI* AEnemySpawner::SpawnEnemy(
+    ATargetPoint* Point, TSubclassOf<AEnemyAI> EnemyClass, AEnemyAI* Companion,
+    TConstArrayView<FVector> RejectedLocations)
 {
-    if (RemainingCount <= 0 ||
-        !EnemyClass ||
-        !IsValid(WaveManager) ||
-        !IsValid(Capitol))
-    {
-        return false;
-    }
-
-    ATargetPoint* Point = Group.SpawnPoint.Get();
-
-    if (!IsValid(Point))
-    {
-        return false;
-    }
+    if (!IsValid(Point) || !EnemyClass || !IsValid(WaveManager) || !IsValid(Capitol))
+        return nullptr;
 
     FVector SpawnLocation;
-
-    if (!FindFreeSpawnLocation(
-        Point,
-        EnemyClass,
-        SpawnLocation,
-        EnemyClass->IsChildOf(AEnemyMageAI::StaticClass()) ? Group.PendingCompanion.Get() : nullptr))
-    {
-        return false;
-    }
+    if (!FindFreeSpawnLocation(Point, EnemyClass, SpawnLocation, Companion, RejectedLocations))
+        return nullptr;
 
     FActorSpawnParameters Params;
-
-    Params.SpawnCollisionHandlingOverride =
-        ESpawnActorCollisionHandlingMethod::
-        DontSpawnIfColliding;
-
-    AEnemyAI* Enemy =
-        GetWorld()->SpawnActor<AEnemyAI>(
-            EnemyClass,
-            SpawnLocation,
-            (Capitol->GetActorLocation() - SpawnLocation).GetSafeNormal2D().Rotation(),
-            Params
-        );
-
-    if (!IsValid(Enemy))
+    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
+    AEnemyAI* Enemy = GetWorld()->SpawnActor<AEnemyAI>(
+        EnemyClass, SpawnLocation, (Capitol->GetActorLocation() - SpawnLocation).GetSafeNormal2D().Rotation(), Params);
+    if (!IsValid(Enemy) || !Enemy->IsAlive())
     {
-        return false;
+        if (IsValid(Enemy)) Enemy->Destroy();
+        return nullptr;
     }
-
-    if (OutEnemy) *OutEnemy = Enemy;
-    --RemainingCount;
-
-    RegisteredEnemies.Add(
-        TWeakObjectPtr<AEnemyAI>(Enemy)
-    );
-
-    Enemy->OnEnemyDied.AddUniqueDynamic(
-        this,
-        &AEnemySpawner::HandleEnemyDied
-    );
-    Enemy->OnEndPlay.AddUniqueDynamic(this, &ThisClass::HandleEnemyEndPlay);
-
-    WaveManager->RegisterEnemy();
-
     Enemy->SetCapitol(Capitol.Get());
     EnemyCombatNavigation::FaceTarget(Enemy, Capitol.Get());
-
-    UE_LOG(LogTemp, Verbose,
-        TEXT("[EnemySpawner] Spawned %s at %s | Location: %s"),
-        *Enemy->GetName(),
-        *Point->GetName(),
-        *SpawnLocation.ToString());
-
-    return true;
+    return Enemy;
 }
 
-// SPAWN FROM GROUP
+void AEnemySpawner::RegisterSpawnedEnemy(AEnemyAI* Enemy, int32& RemainingCount)
+{
+    --RemainingCount;
+    RegisteredEnemies.Add(TWeakObjectPtr<AEnemyAI>(Enemy));
+    Enemy->OnEnemyDied.AddUniqueDynamic(this, &ThisClass::HandleEnemyDied);
+    Enemy->OnEndPlay.AddUniqueDynamic(this, &ThisClass::HandleEnemyEndPlay);
+    WaveManager->RegisterEnemy();
+}
 
 bool AEnemySpawner::TrySpawnFromGroup(
-    FActiveSpawnGroup& Group
-)
+    FActiveSpawnGroup& Group, ATargetPoint* AlternatePoint, int32 PairPlacementAttempts)
 {
-    if (!Group.HasPendingEnemies())
+    ATargetPoint* Point = IsValid(AlternatePoint) ? AlternatePoint : Group.SpawnPoint.Get();
+    if (Group.RemainingSwordsmen > 0 && Group.RemainingMages > 0)
     {
-        return false;
-    }
-
-    if (!Group.SpawnPoint.IsValid())
-    {
-        return false;
-    }
-
-    constexpr int32 MaxPairedMageSpawnFailures = 3;
-    // Complete a pending mage before starting another pair, including when its
-    // original companion has died or moved too far from the spawn point.
-    if (Group.RemainingMages > 0 &&
-        (Group.PairedMageSpawnFailures > 0 || Group.PendingCompanion.IsValid() || Group.RemainingSwordsmen > 0))
-    {
-        bool bSpawnedSword = false;
-        if (Group.PairedMageSpawnFailures == 0 && !Group.PendingCompanion.IsValid())
+        // Do not commit either actor to the wave until both have a place and a shared escort.
+        TArray<FVector, TInlineAllocator<4>> RejectedLocations;
+        for (int32 Attempt = 0; Attempt < PairPlacementAttempts; ++Attempt)
         {
-            AEnemyAI* Sword = nullptr;
-            bSpawnedSword = SpawnEnemy(Group, SwordsmanClass, Group.RemainingSwordsmen, &Sword);
-            if (bSpawnedSword) Group.PendingCompanion = Sword;
+            AEnemyAI* SwordActor = SpawnEnemy(Point, SwordsmanClass, nullptr, RejectedLocations);
+            if (!SwordActor) break;
+            auto* Sword = Cast<AEnemySwordsmanAI>(SwordActor);
+            if (!Sword)
+            {
+                SwordActor->Destroy();
+                break;
+            }
+            AEnemyAI* MageActor = SpawnEnemy(Point, MageClass, Sword);
+            if (auto* Mage = Cast<AEnemyMageAI>(MageActor); Mage && Mage->BindSpawnCompanion(Sword))
+            {
+                RegisterSpawnedEnemy(Sword, Group.RemainingSwordsmen);
+                RegisterSpawnedEnemy(Mage, Group.RemainingMages);
+                return true;
+            }
+            if (IsValid(MageActor)) MageActor->Destroy();
+            RejectedLocations.Add(Sword->GetActorLocation());
+            Sword->Destroy();
         }
-        if (auto* Companion = Group.PendingCompanion.Get(); Companion && !Companion->IsAlive())
-            Group.PendingCompanion.Reset();
-        if (Group.PairedMageSpawnFailures >= MaxPairedMageSpawnFailures)
-            Group.PendingCompanion.Reset();
+    }
+    else
+    {
+        if (Group.RemainingSwordsmen > 0)
+            if (auto* Sword = SpawnEnemy(Point, SwordsmanClass))
+            {
+                RegisterSpawnedEnemy(Sword, Group.RemainingSwordsmen);
+                return true;
+            }
+        if (Group.RemainingMages > 0)
+            if (auto* Mage = SpawnEnemy(Point, MageClass))
+            {
+                RegisterSpawnedEnemy(Mage, Group.RemainingMages);
+                return true;
+            }
+    }
 
-        AEnemyAI* MageActor = nullptr;
-        if (SpawnEnemy(Group, MageClass, Group.RemainingMages, &MageActor))
+    if (Group.RemainingTorchbearers > 0)
+        if (auto* Torchbearer = SpawnEnemy(Point, TorchbearerClass))
         {
-            if (auto* Mage = Cast<AEnemyMageAI>(MageActor); Mage && Group.PendingCompanion.IsValid())
-                Mage->BindSpawnCompanion(Cast<AEnemySwordsmanAI>(Group.PendingCompanion.Get()));
-            Group.PendingCompanion.Reset();
-            Group.PairedMageSpawnFailures = 0;
+            RegisterSpawnedEnemy(Torchbearer, Group.RemainingTorchbearers);
             return true;
         }
-        if (Group.PendingCompanion.IsValid())
-            Group.PairedMageSpawnFailures = FMath::Min(Group.PairedMageSpawnFailures + 1, MaxPairedMageSpawnFailures);
-        if (bSpawnedSword) return true;
-        return SpawnEnemy(Group, TorchbearerClass, Group.RemainingTorchbearers);
-    }
 
-    // Spawn any remaining swordsmen.
-    if (SpawnEnemy(Group, SwordsmanClass, Group.RemainingSwordsmen)) return true;
-
-    // Spawn any remaining mages.
-    if (SpawnEnemy(Group, MageClass, Group.RemainingMages)) return true;
-
-    // Spawn torchbearers normally.
-    return SpawnEnemy(Group, TorchbearerClass, Group.RemainingTorchbearers);
+    return false;
 }
 
 // SPAWN NEXT ENEMY
@@ -599,6 +563,11 @@ void AEnemySpawner::SpawnNextEnemy()
 {
     if (!bIsSpawning || !IsValid(WaveManager))
     {
+        return;
+    }
+    if (!IsValid(Capitol))
+    {
+        FailSpawning();
         return;
     }
 
@@ -612,6 +581,8 @@ void AEnemySpawner::SpawnNextEnemy()
 
     const int32 GroupCount =
         ActiveGroups.Num();
+    const double Now = GetWorld()->GetTimeSeconds();
+    const double BlockedFor = Now - LastSpawnProgressTime - CurrentSpawnInterval;
 
     for (int32 Attempt = 0;
         Attempt < GroupCount;
@@ -628,7 +599,21 @@ void AEnemySpawner::SpawnNextEnemy()
             continue;
         }
 
-        if (TrySpawnFromGroup(Group))
+        bool bPlaced = TrySpawnFromGroup(Group);
+        if (!bPlaced && BlockedFor >= 3.0)
+        {
+            // Recover around the assigned entrance before borrowing another entrance.
+            TGuardValue<float> WiderSearch(SpawnSearchRadius, FMath::Max(SpawnSearchRadius, 450.f));
+            TGuardValue<int32> MoreAttempts(MaxSpawnAttempts, FMath::Max(MaxSpawnAttempts, 192));
+            bPlaced = TrySpawnFromGroup(Group, nullptr, 4);
+            for (const FActiveSpawnGroup& Reserve : ActiveGroups)
+            {
+                if (bPlaced) break;
+                if (Reserve.SpawnPoint.IsValid() && Reserve.SpawnPoint != Group.SpawnPoint)
+                    bPlaced = TrySpawnFromGroup(Group, Reserve.SpawnPoint.Get(), 4);
+            }
+        }
+        if (bPlaced)
         {
             NextGroupIndex =
                 (GroupIndex + 1) % GroupCount;
@@ -644,24 +629,22 @@ void AEnemySpawner::SpawnNextEnemy()
         return;
     }
 
-    const double Now = GetWorld()->GetTimeSeconds();
     if (bSpawnSuccessful)
     {
         LastSpawnProgressTime = Now;
+        bReportedBlockedSpawn = false;
     }
-    // Allow a full retry window after the next scheduled spawn becomes due.
-    else if (Now - LastSpawnProgressTime >= CurrentSpawnInterval + 30.0)
+    else if (BlockedFor >= 30.0 && !bReportedBlockedSpawn)
     {
-        UE_LOG(LogTemp, Error, TEXT("[EnemySpawner] Wave %d blocked: no enemies spawned within the retry window"),
+        UE_LOG(LogTemp, Warning, TEXT("[EnemySpawner] Wave %d blocked: keeping pending enemies queued"),
             WaveManager->GetCurrentWaveNumber());
-        FailSpawning();
-        return;
+        bReportedBlockedSpawn = true;
     }
 
     const float NextDelay =
         bSpawnSuccessful
         ? CurrentSpawnInterval
-        : FMath::Max(0.1f, RetryInterval);
+        : FMath::Max(BlockedFor >= 3.0 ? 1.f : 0.1f, RetryInterval);
 
     if (!bSpawnSuccessful)
     {

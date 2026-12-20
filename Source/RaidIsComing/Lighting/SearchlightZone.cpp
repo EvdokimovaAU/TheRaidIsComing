@@ -194,11 +194,19 @@ void ASearchlightZone::HandleNightStateChanged(bool bNight)
     Label->SetVisibility(!bNight || !bDirectedSweep);
     Ring->SetVisibility(bNight && IsValid(Light) && bShowAimOutline);
 }
-bool ASearchlightZone::Build(URICMoneyComponent& Money)
+bool ASearchlightZone::CanBuild(const URICMoneyComponent& Money) const
 {
-    if (Number < 2 || IsValid(Light) || !LightClass) return false;
+    if (!GetWorld() || Number < 2 || IsValid(Light) || !LightClass ||
+        LightClass->HasAnyClassFlags(CLASS_Abstract) || !Money.CanAfford(ConstructionCost))
+        return false;
     for (TActorIterator<ASearchlightZone> It(GetWorld()); It; ++It)
         if (*It != this && It->Number == Number) return false;
+    return true;
+}
+
+bool ASearchlightZone::Build(URICMoneyComponent& Money)
+{
+    if (!CanBuild(Money)) return false;
     const int32 Cost = ConstructionCost;
     if (!Money.TrySpend(Cost)) return false;
 

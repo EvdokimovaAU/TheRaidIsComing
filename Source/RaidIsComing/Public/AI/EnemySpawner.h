@@ -13,8 +13,6 @@ class ATargetPoint;
 struct FActiveSpawnGroup
 {
     TWeakObjectPtr<ATargetPoint> SpawnPoint;
-    TWeakObjectPtr<AEnemyAI> PendingCompanion;
-    int32 PairedMageSpawnFailures = 0;
 
     int32 RemainingSwordsmen = 0;
     int32 RemainingMages = 0;
@@ -102,21 +100,26 @@ private:
     void SpawnNextEnemy();
 
     bool TrySpawnFromGroup(
-        FActiveSpawnGroup& Group
+        FActiveSpawnGroup& Group,
+        ATargetPoint* AlternatePoint = nullptr,
+        int32 PairPlacementAttempts = 1
     );
 
-    bool SpawnEnemy(
-        FActiveSpawnGroup& Group,
+    AEnemyAI* SpawnEnemy(
+        ATargetPoint* Point,
         TSubclassOf<AEnemyAI> EnemyClass,
-        int32& RemainingCount,
-        AEnemyAI** OutEnemy = nullptr
+        AEnemyAI* Companion = nullptr,
+        TConstArrayView<FVector> RejectedLocations = {}
     );
+
+    void RegisterSpawnedEnemy(AEnemyAI* Enemy, int32& RemainingCount);
 
     bool FindFreeSpawnLocation(
         ATargetPoint* Point,
         TSubclassOf<AEnemyAI> EnemyClass,
         FVector& OutLocation,
-        AEnemyAI* Companion = nullptr
+        AEnemyAI* Companion,
+        TConstArrayView<FVector> RejectedLocations
     ) const;
 
     bool HasPendingEnemies() const;
@@ -134,6 +137,7 @@ private:
     float CurrentSpawnInterval = 1.5f;
 
     double LastSpawnProgressTime = 0.0;
+    bool bReportedBlockedSpawn = false;
 
     bool bIsSpawning = false;
 };

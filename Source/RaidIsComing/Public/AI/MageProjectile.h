@@ -51,6 +51,7 @@ private:
 
     // Противник, которого преследует магический шар
     TWeakObjectPtr<AAIBase> TargetActor;
+    FVector LastTargetLocation = FVector::ZeroVector;
 
     // Урон каждому врагу в радиусе взрыва
     float ProjectileDamage = 0.0f;

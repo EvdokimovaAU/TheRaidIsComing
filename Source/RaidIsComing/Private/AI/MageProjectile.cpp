@@ -72,6 +72,7 @@ void AMageProjectile::InitializeProjectile(
     }
 
     TargetActor = NewTarget;
+    LastTargetLocation = NewTarget->GetActorLocation();
 
     ProjectileDamage = FMath::Max(
         0.0f,
@@ -98,18 +99,11 @@ void AMageProjectile::Tick(float DeltaTime)
         return;
     }
 
-    if (!TargetActor.IsValid() ||
-        !TargetActor->IsAlive())
-    {
-        Destroy();
-        return;
-    }
+    if (TargetActor.IsValid() && TargetActor->IsAlive())
+        LastTargetLocation = TargetActor->GetActorLocation();
 
-    const FVector CurrentLocation =
-        GetActorLocation();
-
-    const FVector TargetLocation =
-        TargetActor->GetActorLocation();
+    const FVector CurrentLocation = GetActorLocation();
+    const FVector TargetLocation = LastTargetLocation;
 
     const FVector ToTarget =
         TargetLocation - CurrentLocation;

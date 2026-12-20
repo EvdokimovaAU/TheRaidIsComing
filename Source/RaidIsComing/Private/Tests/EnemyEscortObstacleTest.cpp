@@ -284,14 +284,12 @@ bool FEnemyEscortObstacleTest::RunTest(const FString& Parameters)
     Second->SetActorLocation(FVector(-150.f, -300.f, 100.f));
     FActiveSpawnGroup Group;
     Group.SpawnPoint = SpawnPoint;
-    Group.PendingCompanion = Second;
     Group.RemainingMages = 1;
     Group.RemainingSwordsmen = 1;
-    for (int32 Attempt = 0; Attempt < 3; ++Attempt)
-        TestFalse(TEXT("Pair placement fails after the companion walks away"), Spawner->TrySpawnFromGroup(Group));
-    TestTrue(TEXT("Mage falls back to a free spawn point without its old companion"), Spawner->TrySpawnFromGroup(Group));
-    TestEqual(TEXT("Fallback spawns the pending mage"), Group.RemainingMages, 0);
-    TestEqual(TEXT("Fallback does not consume another swordsman"), Group.RemainingSwordsmen, 1);
+    TestFalse(TEXT("A site too small for a pair leaves both enemies queued"), Spawner->TrySpawnFromGroup(Group));
+    TestEqual(TEXT("Failed placement leaves no registered enemies"), Spawner->RegisteredEnemies.Num(), 0);
+    TestEqual(TEXT("Mage remains queued"), Group.RemainingMages, 1);
+    TestEqual(TEXT("Swordsman remains queued"), Group.RemainingSwordsmen, 1);
 
     auto* OccupiedPoint = World->SpawnActor<ATargetPoint>(FVector(-650.f, -350.f, 0.f), FRotator::ZeroRotator, Spawn);
     Group.SpawnPoint = OccupiedPoint;
@@ -301,10 +299,17 @@ bool FEnemyEscortObstacleTest::RunTest(const FString& Parameters)
     const float DefaultSwordHalfHeight = SwordCapsule->GetUnscaledCapsuleHalfHeight();
     SwordCapsule->SetCapsuleSize(600.f, 600.f);
     const bool bSpawnedWithSwordBlocked = Spawner->TrySpawnFromGroup(Group);
+    Spawner->ActiveGroups.Add(Group);
+    Spawner->bIsSpawning = true;
+    Spawner->LastSpawnProgressTime = World->GetTimeSeconds() - 60.0;
+    Spawner->SpawnNextEnemy();
     SwordCapsule->SetCapsuleSize(DefaultSwordRadius, DefaultSwordHalfHeight);
-    TestTrue(TEXT("A blocked swordsman does not prevent the mage from spawning"), bSpawnedWithSwordBlocked);
+    TestFalse(TEXT("A blocked swordsman cannot leave its mage unescorted"), bSpawnedWithSwordBlocked);
     TestEqual(TEXT("Blocked swordsman remains queued"), Group.RemainingSwordsmen, 1);
-    TestEqual(TEXT("Mage spawn is counted while swordsman remains queued"), Group.RemainingMages, 0);
+    TestEqual(TEXT("Mage remains queued with blocked swordsman"), Group.RemainingMages, 1);
+    TestTrue(TEXT("A blocked wave keeps trying after the old timeout"), Spawner->bIsSpawning &&
+        Spawner->HasPendingEnemies() && World->GetTimerManager().IsTimerActive(Spawner->SpawnTimer));
+    World->GetTimerManager().ClearTimer(Spawner->SpawnTimer);
 
     // Verify the real building Blueprints support the collision query used by
     // both attack positioning and damage, rather than silently relying on AABBs.

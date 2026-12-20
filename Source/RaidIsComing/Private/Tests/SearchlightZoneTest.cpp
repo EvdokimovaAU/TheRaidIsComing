@@ -74,6 +74,7 @@ bool FSearchlightZoneTest::RunTest(const FString& Parameters)
     auto* Other = World->SpawnActor<ASearchlightZone>();
     if (!TestNotNull(TEXT("Second site"), Other)) return false;
     Other->Number = 4;
+    TestFalse(TEXT("Duplicate ID disables the build action"), Other->CanBuild(*Money));
     TestFalse(TEXT("Duplicate ID"), Other->Build(*Money));
     Other->Number = 1;
     TestFalse(TEXT("Reserved central ID"), Other->Build(*Money));

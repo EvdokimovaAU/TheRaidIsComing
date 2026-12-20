@@ -38,6 +38,7 @@ public:
     double FixedOutlineRadius = 0.0;
     void SetHighlight(bool bSelected, bool bPreview);
     void SetAimOutlineVisible(bool bVisible);
+    bool CanBuild(const URICMoneyComponent& Money) const;
     bool Build(URICMoneyComponent& Money);
 
 protected:

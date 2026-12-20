@@ -1023,10 +1023,10 @@ void ARaidIsComingPlayerController::OpenLightMenu(ASearchlightZone* Zone)
 
     const TWeakObjectPtr<ARaidIsComingPlayerController> Controller(this);
     const TWeakObjectPtr<ASearchlightZone> Site(Zone);
-    const auto CanAfford = [Controller, Site]()
+    const auto CanBuild = [Controller, Site]()
     {
         return Controller.IsValid() && Site.IsValid() && Controller->MoneyComponent &&
-            !IsValid(Site->Light) && Controller->MoneyComponent->CanAfford(Site->ConstructionCost);
+            Site->CanBuild(*Controller->MoneyComponent);
     };
     static const FButtonStyle IconStyle = FButtonStyle()
         .SetNormal(FSlateNoResource()).SetHovered(FSlateNoResource())
@@ -1035,13 +1035,13 @@ void ARaidIsComingPlayerController::OpenLightMenu(ASearchlightZone* Zone)
     const TSharedRef<SButton> Button = SNew(SButton)
         .ButtonStyle(&IconStyle)
         .IsFocusable(false)
-        .IsEnabled_Lambda(CanAfford)
+        .IsEnabled_Lambda(CanBuild)
         .ContentPadding(FMargin(0.f))
         .ToolTipText(FText::Format(NSLOCTEXT("Searchlight", "ProjectorIconHint", "Прожектор №{0} · {1} золота"),
             FText::AsNumber(Zone->Number), FText::AsNumber(ASearchlightZone::ConstructionCost)))
-        .OnClicked(FOnClicked::CreateWeakLambda(this, [this, CanAfford]()
+        .OnClicked(FOnClicked::CreateWeakLambda(this, [this, CanBuild]()
         {
-            if (!CanAfford()) return FReply::Handled();
+            if (!CanBuild()) return FReply::Handled();
             auto* SelectedSite = PreviewLightZone.Get();
             if (IsValid(SelectedSite) && SelectedSite->Build(*MoneyComponent))
             {
@@ -1087,9 +1087,9 @@ void ARaidIsComingPlayerController::OpenLightMenu(ASearchlightZone* Zone)
             SNew(SBorder)
             .Padding(0.f)
             .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
-            .ColorAndOpacity_Lambda([CanAfford]()
+            .ColorAndOpacity_Lambda([CanBuild]()
             {
-                return FLinearColor(1.f, 1.f, 1.f, CanAfford() ? 1.f : 0.5f);
+                return FLinearColor(1.f, 1.f, 1.f, CanBuild() ? 1.f : 0.5f);
             })
             .OnMouseButtonDown_Lambda([](const FGeometry&, const FPointerEvent& Event)
             {

@@ -88,8 +88,15 @@ bool FRICMageDamageTest::RunTest(const FString& Parameters)
     FireAtMage();
     TestEqual(TEXT("A destroyed barrier no longer intercepts the hit"), RemainingBarrier->CurrentBarrierHP, 9.f);
 
+    RemainingBarrier->Destroy();
+    auto* InFlight = World->SpawnActor<AMageProjectile>(Origin - FVector(500, 0, 0), FRotator::ZeroRotator);
+    if (!TestNotNull(TEXT("Projectile in flight"), InFlight)) return false;
+    InFlight->InitializeProjectile(Mage, 15.f, 200.f);
+    const float NearbyBeforeImpact = Nearby->CurrentHP;
     Mage->ReceiveDamage(Mage->CurrentHP);
     TestTrue(TEXT("Lethal damage completes mage death handling"), Mage->bIsDead);
+    InFlight->Tick(100.f);
+    TestEqual(TEXT("Projectile hits nearby enemy after its target dies"), Nearby->CurrentHP, NearbyBeforeImpact - 15.f);
     return true;
 }
 
