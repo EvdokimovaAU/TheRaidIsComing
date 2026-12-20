@@ -162,6 +162,7 @@ private:
     TMap<TWeakObjectPtr<ARICBuilding>, float> RejectedWalls;
     FVector WallApproachDestination = FVector::ZeroVector;
     bool bWallApproachMoveIssued = false;
+    bool bRetriedWallApproach = false;
 
     // WALL HELPERS
 
@@ -175,7 +176,7 @@ private:
 
     bool HasFreePathToCapitol() const;
 
-    void UpdateWallApproach(float DeltaSeconds);
+    void UpdateWallApproach();
 
     void BeginWallDamage();
 
@@ -213,9 +214,7 @@ private:
 
     float ApproachStartTime = 0.0f;
 
-    float PreviousWallDistance = 0.0f;
-
-    float StuckTime = 0.0f;
+    FVector LastWallApproachPosition = FVector::ZeroVector;
 
     float NextWallNavRetryTime = 0.f;
 

@@ -111,23 +111,50 @@ AEnemyTorchbearerAI::GetBurningComponent(
 
 bool AEnemyTorchbearerAI::ApproachFireTarget(ARICBuilding* Building)
 {
-    if (EnemyCombatNavigation::CanAttack(this, Building, FireRange)) return true;
+    if (EnemyCombatNavigation::CanAttack(this, Building, FireRange))
+    {
+        FireApproachTarget.Reset();
+        return true;
+    }
 
     auto* AI = Cast<AAIController>(GetController());
     const float Now = GetWorld()->GetTimeSeconds();
-    if (!AI || Now < NextFireApproachTime) return false;
+    if (!AI) return false;
+    const bool bExistingApproach = FireApproachTarget.Get() == Building;
+    const FVector Position = GetActorLocation();
+    if (bExistingApproach)
+    {
+        if (FVector::DistSquared2D(Position, LastFireApproachPosition) >= FMath::Square(5.f))
+        {
+            LastFireApproachPosition = Position;
+            LastFireApproachProgressTime = Now;
+        }
+        if (AI->GetMoveStatus() == EPathFollowingStatus::Moving && Now - LastFireApproachProgressTime < 6.f)
+            return false;
+    }
+    if (Now < NextFireApproachTime) return false;
     NextFireApproachTime = Now + 1.f;
+
+    TArray<FVector> RejectedGoals;
+    if (bExistingApproach) RejectedGoals.Add(FireApproachGoal);
     FVector Destination;
-    if (EnemyCombatNavigation::FindApproach(this, Building, FireRange, Destination))
-    {
+    if ((!bExistingApproach || !bRetriedFireApproach) &&
+        EnemyCombatNavigation::FindApproach(this, Building, FireRange, Destination, RejectedGoals, 40.f) &&
         AI->MoveToLocation(Destination, EnemyCombatNavigation::AcceptanceRadius,
-            false, true, false, false, nullptr, false);
-    }
-    else
+            false, true, false, false, nullptr, false) == EPathFollowingRequestResult::RequestSuccessful)
     {
-        FireTarget.Reset();
-        ResumeMovement();
+        FireApproachTarget = Building;
+        FireApproachGoal = Destination;
+        LastFireApproachPosition = Position;
+        LastFireApproachProgressTime = Now;
+        bRetriedFireApproach = bExistingApproach;
+        return false;
     }
+    if (Building->BuildingType == ERICBuildingType::Barrier) RejectedFireWalls.Add(Building, Now + 4.f);
+    FireApproachTarget.Reset();
+    FireTarget.Reset();
+    StopMovement();
+    ResumeMovement();
     return false;
 }
 
@@ -174,7 +201,7 @@ AEnemyTorchbearerAI::FindWallAhead() const
             continue;
         }
 
-        if (!GetBurningComponent(Building))
+        if (RejectedFireWalls.Contains(Building) || !GetBurningComponent(Building))
             continue;
 
         const FBox Bounds =
@@ -227,6 +254,10 @@ void AEnemyTorchbearerAI::UpdateBehavior()
 {
     if (!IsAlive() || bPreparingIgnition)
         return;
+
+    const float Now = GetWorld()->GetTimeSeconds();
+    for (auto It = RejectedFireWalls.CreateIterator(); It; ++It)
+        if (!It.Key().IsValid() || Now >= It.Value()) It.RemoveCurrent();
 
     // If the current target exists, handle it.
     if (ARICBuilding* Building = FireTarget.Get())
@@ -316,7 +347,10 @@ void AEnemyTorchbearerAI::UpdateBehavior()
     if (const auto* AI = Cast<AAIController>(GetController());
         AI && AI->GetMoveStatus() == EPathFollowingStatus::Idle && IsValid(CurrentTarget))
     {
-        MoveToTarget();
+        if (IsValid(CapitolBuilding) && CapitolBuilding->IsAlive() && GetBurningComponent(CapitolBuilding))
+            StartIgnition(CapitolBuilding);
+        else
+            MoveToTarget();
     }
 }
 
@@ -482,6 +516,7 @@ void AEnemyTorchbearerAI::CancelIgnition()
     bHasIgnitedTarget = false;
 
     FireTarget.Reset();
+    FireApproachTarget.Reset();
 
     if (IgniteMontage && GetMesh())
     {

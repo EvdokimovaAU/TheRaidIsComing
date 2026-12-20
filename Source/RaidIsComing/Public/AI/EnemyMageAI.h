@@ -187,6 +187,7 @@ private:
     void ClearMarchPlan();
     bool BuildEscortRoute();
     void UpdateEscortMarch();
+    float GetEscortMovementSpeed() const;
     bool UpdateRecruitMeeting();
     bool ReserveRecruit(AEnemySwordsmanAI* Ally);
     void CancelRecruitMeeting(const TCHAR* Reason);
@@ -199,6 +200,9 @@ private:
         float Progress = 0.f;
         bool bIssued = false;
         int32 ConsecutiveMoveRejections = 0;
+        int32 ConsecutiveMarchFailures = 0;
+        FVector LastMarchPosition = FVector::ZeroVector;
+        float LastMarchProgressTime = -1.f;
     };
     TMap<TWeakObjectPtr<AEnemyAI>, FMarchMove> MarchMoves;
     TArray<FVector> EscortRoute;
@@ -206,6 +210,9 @@ private:
     bool bEscortMarchActive = false;
     bool bSpawnGroupNeedsBarrier = false;
     bool bFinishingEscortMarch = false;
+    float NextEscortRouteRetryTime = 0.f;
+    TOptional<FVector> LastEscortStallPosition;
+    TArray<FVector> BlockedEscortAnchors;
     TWeakObjectPtr<AEnemySwordsmanAI> MeetingRecruit;
     TMap<TWeakObjectPtr<AEnemyAI>, FVector> MeetingSlots;
     float MeetingProgress = 0.f;
@@ -311,6 +318,9 @@ private:
 
     bool StageEscortAtWall(ARICBuilding* Wall);
     bool BeginObstacleAction(ARICBuilding* Wall);
+    void TryStartObstacleAction(bool bCapitolBlocked);
+    bool FindObstacleWaitingPosition(AEnemyAI* Member, const FVector& Anchor, const FVector& AwayFromWall,
+        const TArray<FVector>& Reserved, float Separation, float SafeRadius, FVector& Destination) const;
     void UpdateObstacleAction();
     void ResetObstacleAction(const TCHAR* Reason, bool bRestoreBarrier);
     bool IsAllyOnRoute(const AEnemySwordsmanAI* Ally) const;
@@ -324,6 +334,7 @@ private:
         float LastProgressTime = 0.f;
         bool bMoveIssued = false;
         bool bArrived = false;
+        bool bCanAttackWall = true;
     };
     TArray<FObstacleSlot> ObstacleSlots;
     float LastGroupProgressTime = 0.f;

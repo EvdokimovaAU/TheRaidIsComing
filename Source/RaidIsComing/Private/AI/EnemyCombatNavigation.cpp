@@ -77,7 +77,15 @@ namespace EnemyCombatNavigation
                 FCollisionQueryParams Params(SCENE_QUERY_STAT(EnemyComplexSurface), true);
                 const FVector Center = Component->Bounds.Origin;
                 const FVector Extent = Component->Bounds.BoxExtent;
+                const FTransform& Transform = Component->GetComponentTransform();
+                const FVector LocalCenter = Component->CalcBounds(FTransform::Identity).Origin;
+                const FVector LocalPosition = Transform.InverseTransformPosition(Position);
                 const FVector Ends[] = {
+                    // Cast across each local face without aiming sideways at the mesh's centre.
+                    Transform.TransformPosition(FVector(2.f * LocalCenter.X - LocalPosition.X,
+                        LocalPosition.Y, LocalPosition.Z)),
+                    Transform.TransformPosition(FVector(LocalPosition.X,
+                        2.f * LocalCenter.Y - LocalPosition.Y, LocalPosition.Z)),
                     FVector(Center.X, Center.Y, Position.Z), Center,
                     Center + FVector(0.f, 0.f, Extent.Z),
                     Center - FVector(0.f, 0.f, Extent.Z),
@@ -121,8 +129,29 @@ namespace EnemyCombatNavigation
 
     static float GetMeleeReach(const AEnemyAI* Enemy, float Range)
     {
-        constexpr float MaxSurfaceGap = 48.f;
+        constexpr float MaxSurfaceGap = 40.f;
         return FMath::Min(Range, Enemy->GetCapsuleComponent()->GetScaledCapsuleRadius() + MaxSurfaceGap);
+    }
+
+    static bool IsFacingWallSurface(const ARICBuilding* Building, const FVector& Position, const FVector& Point)
+    {
+        const auto* Mesh = Building->BuildingMesh.Get();
+        if (Building->BuildingType != ERICBuildingType::Barrier || !IsValid(Mesh) || !Mesh->GetStaticMesh())
+            return true;
+
+        const FBox Bounds = Mesh->CalcBounds(FTransform::Identity).GetBox();
+        const FTransform& Transform = Mesh->GetComponentTransform();
+        const FVector Extent = Bounds.GetExtent() * Transform.GetScale3D().GetAbs();
+        const bool bLongAlongX = Extent.X >= Extent.Y;
+        if (FMath::Max(Extent.X, Extent.Y) < 1.5 * FMath::Min(Extent.X, Extent.Y)) return true;
+
+        const FVector LocalPosition = Transform.InverseTransformPosition(Position);
+        const bool bAlongWall = bLongAlongX
+            ? LocalPosition.X >= Bounds.Min.X && LocalPosition.X <= Bounds.Max.X
+            : LocalPosition.Y >= Bounds.Min.Y && LocalPosition.Y <= Bounds.Max.Y;
+        const FVector Normal = Transform.TransformVectorNoScale(
+            bLongAlongX ? FVector::RightVector : FVector::ForwardVector).GetSafeNormal2D();
+        return bAlongWall && FMath::Abs(FVector::DotProduct(Normal, (Point - Position).GetSafeNormal2D())) >= 0.8;
     }
 
     static bool CanAttackFrom(const AEnemyAI* Enemy, const FVector& Position,
@@ -130,7 +159,7 @@ namespace EnemyCombatNavigation
     {
         FVector Point;
         if (!Enemy || !GetSurfacePoint(Position, Building, Point) ||
-            FVector::Distance(Position, Point) > Range) return false;
+            FVector::Distance(Position, Point) > Range || !IsFacingWallSurface(Building, Position, Point)) return false;
 
         FCollisionQueryParams Params(SCENE_QUERY_STAT(EnemyAttackSurface), false, Enemy);
         FCollisionObjectQueryParams Objects;

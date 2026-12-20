@@ -14,6 +14,7 @@ struct FActiveSpawnGroup
 {
     TWeakObjectPtr<ATargetPoint> SpawnPoint;
     TWeakObjectPtr<AEnemyAI> PendingCompanion;
+    int32 PairedMageSpawnFailures = 0;
 
     int32 RemainingSwordsmen = 0;
     int32 RemainingMages = 0;
@@ -84,6 +85,7 @@ protected:
     float RetryInterval = 0.5f;
 
 private:
+    friend class FEnemyEscortObstacleTest;
     UFUNCTION()
     void HandleWaveStarted(int32 WaveNumber);
 

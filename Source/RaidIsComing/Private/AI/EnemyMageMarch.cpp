@@ -42,6 +42,27 @@ bool ProjectMeetingSlot(AEnemyAI* Member, const FVector& Candidate, const FColli
 }
 }
 
+bool AEnemyMageAI::FindObstacleWaitingPosition(AEnemyAI* Member, const FVector& Anchor, const FVector& AwayFromWall,
+    const TArray<FVector>& Reserved, float Separation, float SafeRadius, FVector& Destination) const
+{
+    const float Radius = SafeRadius - EnemyCombatNavigation::AcceptanceRadius * 2.f;
+    if (Radius < Separation || AwayFromWall.IsNearlyZero()) return false;
+
+    FCollisionQueryParams Params(SCENE_QUERY_STAT(EscortWallWaitingPosition), false, Member);
+    const float Angles[] = {0.f, -45.f, 45.f, -90.f, 90.f};
+    for (float Angle : Angles)
+    {
+        const FVector Candidate = Anchor + AwayFromWall.RotateAngleAxis(Angle, FVector::UpVector) * Radius;
+        if (!ProjectMeetingSlot(Member, Candidate, Params, Destination) ||
+            FVector::Dist2D(Destination, Anchor) > SafeRadius - EnemyCombatNavigation::AcceptanceRadius) continue;
+        if (!Reserved.ContainsByPredicate([&](const FVector& Other)
+            {
+                return FVector::Dist2D(Destination, Other) < Separation;
+            })) return true;
+    }
+    return false;
+}
+
 bool AEnemyMageAI::BindSpawnCompanion(AEnemySwordsmanAI* Ally)
 {
     if (!IsValid(Ally) || IsInCapitolRecruitmentZone(this) || IsInCapitolRecruitmentZone(Ally) ||
@@ -159,22 +180,42 @@ bool AEnemyMageAI::IssueEscortMove(AEnemyAI* Member, const FVector& Goal, float 
     return true;
 }
 
+float AEnemyMageAI::GetEscortMovementSpeed() const
+{
+    float Speed = NormalMovementSpeed;
+    for (const auto& Weak : JoinedEscort)
+        if (Weak.IsValid() && Weak->IsAlive()) Speed = FMath::Min(Speed, Weak->MovementSpeed);
+    return Speed;
+}
+
 void AEnemyMageAI::UpdateEscortMarch()
 {
     if (JoinedEscort.IsEmpty() || bCastingBarrier || bAttacking || ObstaclePhase != EObstaclePhase::None) return;
     bEscortMarchActive = true;
-    if (!BuildEscortRoute()) return;
+    const float Now = GetWorld()->GetTimeSeconds();
+    if (Now < NextEscortRouteRetryTime) return;
+    if (!BuildEscortRoute())
+    {
+        ClearMarchPlan();
+        NextEscortRouteRetryTime = Now + 1.f;
+        auto* Building = Cast<ARICBuilding>(Capitol.Get());
+        if (IsValid(Building) && Building->IsAlive())
+            TryStartObstacleAction(true);
+        // If the remaining approaches are currently inaccessible, allow a
+        // fresh search later. A moving pawn may have cleared the original one.
+        BlockedEscortAnchors.Reset();
+        return;
+    }
     if (UpdateRecruitMeeting()) return;
     auto* Leader = FollowedSwordsman.Get();
     if (!IsValid(Leader) || !Leader->IsAlive()) return;
     TArray<AEnemyAI*> Members{Leader, this};
     for (const auto& Weak : EscortGroup)
         if (Weak.IsValid() && Weak.Get() != Leader && JoinedEscort.Contains(Weak)) Members.Add(Weak.Get());
-    float Speed = NormalMovementSpeed;
+    const float Speed = GetEscortMovementSpeed();
     float CapsuleRadius = GetCapsuleComponent()->GetScaledCapsuleRadius();
     for (auto* Member : Members)
     {
-        Speed = FMath::Min(Speed, Member->MovementSpeed);
         CapsuleRadius = FMath::Max(CapsuleRadius, Member->GetCapsuleComponent()->GetScaledCapsuleRadius());
         auto& Move = MarchMoves.FindOrAdd(Member);
         // A bounded cursor prevents a hairpin's neighbouring lane from being
@@ -185,31 +226,67 @@ void AEnemyMageAI::UpdateEscortMarch()
     const float Spacing = CapsuleRadius * 2.f + 12.f;
     const float LeadProgress = MarchMoves.FindChecked(Leader).Progress;
     bFinishingEscortMarch |= EscortRouteDistances.Last() - LeadProgress <= Spacing;
+    TOptional<FVector> StalledPosition;
+    const auto AdvanceMember = [this, Now, &StalledPosition](AEnemyAI* Member, const FVector& Goal, float MemberSpeed)
+    {
+        auto& Move = MarchMoves.FindChecked(Member);
+        const FVector Position = Member->GetActorLocation();
+        if (Move.LastMarchProgressTime < 0.f || MemberSpeed <= 0.f ||
+            FVector::DistSquared2D(Position, Goal) <= FMath::Square(10.f) ||
+            FVector::DistSquared2D(Position, Move.LastMarchPosition) >= FMath::Square(5.f))
+        {
+            Move.LastMarchPosition = Position;
+            Move.LastMarchProgressTime = Now;
+        }
+        Move.ConsecutiveMarchFailures = IssueEscortMove(Member, Goal, MemberSpeed)
+            ? 0 : Move.ConsecutiveMarchFailures + 1;
+        if (Move.ConsecutiveMarchFailures >= 3 || Now - Move.LastMarchProgressTime >= 6.f)
+        {
+            if (!StalledPosition.IsSet()) StalledPosition = Position;
+        }
+    };
     if (bFinishingEscortMarch)
     {
-        IssueEscortMove(this, MarchAnchor, Speed);
+        AdvanceMember(this, MarchAnchor, Speed);
         for (auto* Member : Members)
             if (auto* Sword = Cast<AEnemySwordsmanAI>(Member))
             {
                 FVector Goal;
-                if (FindEscortMarchDestination(Sword, Goal)) IssueEscortMove(Sword, Goal, Speed);
+                if (FindEscortMarchDestination(Sword, Goal))
+                    AdvanceMember(Sword, Goal, Speed);
+                else if (++MarchMoves.FindChecked(Sword).ConsecutiveMarchFailures >= 3)
+                    StalledPosition = Sword->GetActorLocation();
             }
-        return;
     }
-    float LeadSpeed = Speed;
-    for (int32 Index = 1; Index < Members.Num(); ++Index)
+    else
     {
-        const float GapError = LeadProgress - MarchMoves.FindChecked(Members[Index]).Progress - Spacing * Index;
-        LeadSpeed = FMath::Min(LeadSpeed, Speed - FMath::Max(0.f, GapError) * 1.5f);
+        float LeadSpeed = Speed;
+        for (int32 Index = 1; Index < Members.Num(); ++Index)
+        {
+            const float GapError = LeadProgress - MarchMoves.FindChecked(Members[Index]).Progress - Spacing * Index;
+            LeadSpeed = FMath::Min(LeadSpeed, Speed - FMath::Max(0.f, GapError) * 1.5f);
+        }
+        for (int32 Index = 0; Index < Members.Num(); ++Index)
+        {
+            auto* Member = Members[Index];
+            const float Desired = LeadProgress - Spacing * Index;
+            const float Error = Desired - MarchMoves.FindChecked(Member).Progress;
+            const float MemberSpeed = FMath::Clamp(Index == 0 ? LeadSpeed : Speed + Error * 1.5f, Speed * 0.15f, Speed);
+            const float GoalProgress = FMath::Max(MarchMoves.FindChecked(Member).Progress + 80.f, Desired + 180.f);
+            AdvanceMember(Member, PointOnEscortRoute(GoalProgress), MemberSpeed);
+        }
     }
-    for (int32 Index = 0; Index < Members.Num(); ++Index)
+
+    if (StalledPosition.IsSet())
     {
-        auto* Member = Members[Index];
-        const float Desired = LeadProgress - Spacing * Index;
-        const float Error = Desired - MarchMoves.FindChecked(Member).Progress;
-        const float MemberSpeed = FMath::Clamp(Index == 0 ? LeadSpeed : Speed + Error * 1.5f, Speed * 0.15f, Speed);
-        const float GoalProgress = FMath::Max(MarchMoves.FindChecked(Member).Progress + 80.f, Desired + 180.f);
-        IssueEscortMove(Member, PointOnEscortRoute(GoalProgress), MemberSpeed);
+        const bool bRepeatedStall = LastEscortStallPosition.IsSet() &&
+            FVector::DistSquared2D(LastEscortStallPosition.GetValue(), StalledPosition.GetValue()) <= FMath::Square(100.f);
+        LastEscortStallPosition = StalledPosition;
+        if (bRepeatedStall) BlockedEscortAnchors.AddUnique(MarchAnchor);
+        for (auto* Member : Members) Member->StopMovement();
+        ClearMarchPlan();
+        if (bRepeatedStall) TryStartObstacleAction(true);
+        UE_LOG(LogTemp, Log, TEXT("[Mage] Rebuilding blocked escort route"));
     }
 }
 

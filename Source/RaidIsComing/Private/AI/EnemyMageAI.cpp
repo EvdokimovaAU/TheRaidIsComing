@@ -34,7 +34,13 @@ static float GetMageBuildingSurfaceDistance(const AActor* From, const AActor* Bu
 
 void AEnemyMageAI::OnCombatNavigationChanged(ANavigationData* NavData)
 {
-    if (NavData) ClearMarchPlan();
+    if (NavData)
+    {
+        ClearMarchPlan();
+        NextEscortRouteRetryTime = 0.f;
+        LastEscortStallPosition.Reset();
+        BlockedEscortAnchors.Reset();
+    }
     RejectedWalls.Empty();
     FailedApproachWall.Reset();
     FailedApproachAnchors.Empty();
@@ -408,6 +414,8 @@ bool AEnemyMageAI::AreProtectedAlliesAttacking() const
 void AEnemyMageAI::UpdateGroupCombatState()
 {
     bAlliesNeedToAttack = AreProtectedAlliesAttacking();
+    if (!bAlliesNeedToAttack && !bAttacking && !bRemovingBarrier && ObstaclePhase == EObstaclePhase::None)
+        bBarrierRemovalForCombat = false;
     // UpdateCombat/UpdateObstacleAction own animated barrier removal.
 }
 
@@ -515,8 +523,10 @@ void AEnemyMageAI::SpawnBarrierFromAnimation()
         return;
     }
 
-    if (AreProtectedAlliesAttacking() ||
-        bAlliesNeedToAttack)
+    // Swordsmen reserve the wall target while staging. They cannot hit it
+    // before the mage authorizes the attack.
+    if (ObstaclePhase != EObstaclePhase::Approaching &&
+        (AreProtectedAlliesAttacking() || bAlliesNeedToAttack))
     {
         CancelBarrierCast();
         return;
@@ -590,13 +600,15 @@ void AEnemyMageAI::FinishBarrierCast()
     bCastingBarrier = false;
     bRecruitBarrierRefreshCasting = false;
     if (HasActiveBarrier()) bSpawnGroupNeedsBarrier = false;
-    if (ObstaclePhase == EObstaclePhase::Restoring)
+    const bool bRestoringAfterWall = ObstaclePhase == EObstaclePhase::Restoring;
+    if (bRestoringAfterWall)
     {
         // A failed spawn is retried with its configured cooldown, while everyone waits.
         if (!HasActiveBarrier() && BarrierClass) return;
         ObstaclePhase = EObstaclePhase::None;
         bWaitingForPostCombatBarrier = false;
         bCombatWasWall = false;
+        bEscortMarchActive = !JoinedEscort.IsEmpty();
         UE_LOG(LogTemp, Log, TEXT("[Mage] Barrier restored; rebuilding group route"));
     }
 
@@ -608,7 +620,8 @@ void AEnemyMageAI::FinishBarrierCast()
         ? EMageState::MovingAlone
         : EMageState::FollowingSwordsmen;
 
-    UpdateMovement();
+    if (bRestoringAfterWall && bEscortMarchActive) UpdateEscortMarch();
+    else UpdateMovement();
 
     UE_LOG(LogTemp, Log,
         TEXT("[Mage] Barrier cast finished"));
@@ -883,40 +896,66 @@ bool AEnemyMageAI::BeginObstacleAction(ARICBuilding* Wall)
         FailedApproachAnchors.Empty();
     }
     TArray<FVector> RejectedAnchors = FailedApproachAnchors;
-    bool bPlanFound = false;
-    // If the nearest mage slot leaves no space for a swordsman, try another
-    // complete-path anchor on the accessible side before rejecting this wall.
-    for (int32 Attempt = 0; Attempt < 8 && !bPlanFound; ++Attempt)
+    int32 BestAttackers = 0;
+    const float Separation = LargestRadius * 2.f + 16.f;
+    for (int32 Attempt = 0; Attempt < 8; ++Attempt)
     {
         if (!EnemyCombatNavigation::FindApproach(this, Wall, WallAttackDistance,
             MageDestination, RejectedAnchors, LargestRadius)) break;
         RejectedAnchors.Add(MageDestination);
-        Planned.Empty(); Reserved.Empty();
+        TArray<FObstacleSlot> Candidate;
+        TArray<AEnemySwordsmanAI*> Waiting;
+        Reserved.Reset();
         Reserved.Add(MageDestination);
         FObstacleSlot MageSlot;
         MageSlot.Member = this;
         MageSlot.Destination = MageDestination;
-        Planned.Add(MageSlot);
-        bPlanFound = true;
+        Candidate.Add(MageSlot);
         for (const auto& Weak : EscortGroup)
         {
             auto* Ally = Weak.Get();
             if (!IsValid(Ally) || !Ally->IsAlive() || !JoinedEscort.Contains(Weak)) continue;
             FVector Destination;
             if (!EnemyCombatNavigation::FindApproach(Ally, Wall, Ally->WallAttackDistance,
-                Destination, Reserved, LargestRadius * 2.f + 16.f, &MageDestination, SafeRadius))
+                Destination, Reserved, Separation, &MageDestination, SafeRadius))
             {
-                bPlanFound = false;
-                break;
+                Waiting.Add(Ally);
+                continue;
             }
             FObstacleSlot Slot;
             Slot.Member = Ally;
             Slot.Destination = Destination;
-            Planned.Add(Slot);
+            Candidate.Add(Slot);
             Reserved.Add(Destination);
         }
+        const int32 Attackers = Candidate.Num();
+        if (Attackers <= BestAttackers) continue;
+        if (Waiting.IsEmpty())
+        {
+            Planned = MoveTemp(Candidate);
+            break;
+        }
+
+        FVector Surface;
+        const FVector StandingPosition = MageDestination +
+            FVector::UpVector * GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+        if (!EnemyCombatNavigation::GetSurfacePoint(StandingPosition, Wall, Surface)) continue;
+        const FVector AwayFromWall = (StandingPosition - Surface).GetSafeNormal2D();
+        for (auto* Ally : Waiting)
+        {
+            FObstacleSlot Slot;
+            Slot.Member = Ally;
+            Slot.bCanAttackWall = false;
+            if (!FindObstacleWaitingPosition(Ally, MageDestination, AwayFromWall, Reserved,
+                Separation, SafeRadius, Slot.Destination)) break;
+            Reserved.Add(Slot.Destination);
+            Candidate.Add(Slot);
+        }
+        if (Candidate.Num() != Attackers + Waiting.Num()) continue;
+        BestAttackers = Attackers;
+        Planned = MoveTemp(Candidate);
     }
-    if (!bPlanFound)
+    if (Planned.IsEmpty())
     {
         RejectedWalls.Add(Wall, Now);
         UE_LOG(LogTemp, Warning, TEXT("[Mage] Rejected %s: no separated full-path positions for group"),
@@ -955,9 +994,11 @@ bool AEnemyMageAI::BeginObstacleAction(ARICBuilding* Wall)
             Ally->SavedWalkSpeed = FMath::Max(Ally->MovementSpeed,
                 Ally->GetCharacterMovement()->MaxWalkSpeed);
             Ally->WaitingForMage.Reset();
-            Ally->TargetWall = Wall;
-            Ally->bAttackingWall = true;
-            Ally->bEscortWallAttackAuthorized = false;
+            if (Slot.bCanAttackWall)
+            {
+                Ally->TargetWall = Wall;
+                Ally->bAttackingWall = true;
+            }
         }
         UE_LOG(LogTemp, Log, TEXT("[Mage] Wall %s: complete path confirmed for %s to %s"),
             *Wall->GetName(), *Member->GetName(), *Slot.Destination.ToString());
@@ -1003,7 +1044,9 @@ void AEnemyMageAI::UpdateObstacleAction()
         {
             ObstaclePhase = EObstaclePhase::None;
             bWaitingForPostCombatBarrier = false;
+            bEscortMarchActive = !JoinedEscort.IsEmpty();
             ReleaseWaitingSwordsmen();
+            if (bEscortMarchActive) UpdateEscortMarch();
         }
         return;
     }
@@ -1019,10 +1062,22 @@ void AEnemyMageAI::UpdateObstacleAction()
         return;
     }
     const float Now = GetWorld()->GetTimeSeconds();
-    ObstacleSlots.RemoveAll([](const FObstacleSlot& Slot)
+    bool bLostAttacker = false;
+    ObstacleSlots.RemoveAll([&bLostAttacker](const FObstacleSlot& Slot)
     {
-        return !Slot.Member.IsValid() || !Slot.Member->IsAlive();
+        const bool bLostMember = !Slot.Member.IsValid() || !Slot.Member->IsAlive();
+        bLostAttacker |= bLostMember && Slot.bCanAttackWall;
+        return bLostMember;
     });
+    if (bLostAttacker && ObstacleSlots.ContainsByPredicate([](const FObstacleSlot& Slot)
+        {
+            return !Slot.bCanAttackWall;
+        }))
+    {
+        ResetObstacleAction(TEXT("attack slot freed"), false);
+        BeginObstacleAction(Wall);
+        return;
+    }
     bool bReady = true;
     bool bNeedReplan = false;
     for (auto& Slot : ObstacleSlots)
@@ -1034,6 +1089,7 @@ void AEnemyMageAI::UpdateObstacleAction()
     const float SafeRadius = HasActiveBarrier()
         ? ActiveBarrier->BarrierRadius * FMath::Clamp(BarrierSafetyFraction, 0.35f, 0.8f)
         : RegroupDistance;
+    const float GroupSpeed = GetEscortMovementSpeed();
     for (auto& Slot : ObstacleSlots)
     {
         auto* Member = Slot.Member.Get();
@@ -1042,13 +1098,14 @@ void AEnemyMageAI::UpdateObstacleAction()
         // Readiness uses exactly the same range and collision test as damage.
         const bool bAtSlot = FVector::Dist2D(Member->GetActorLocation(), Slot.Destination) <=
             EnemyCombatNavigation::AcceptanceRadius + 2.f;
-        const bool bInRange = EnemyCombatNavigation::CanAttack(Member, Wall, Range);
+        const bool bInRange = !Slot.bCanAttackWall || EnemyCombatNavigation::CanAttack(Member, Wall, Range);
         const bool bInside = Member == this || FVector::Dist2D(Member->GetActorLocation(), GetActorLocation()) <= SafeRadius;
         const bool bPositionReady = bAtSlot && bInRange;
         const bool bArrived = bPositionReady && bInside;
         if (bPositionReady && !Slot.bArrived)
         {
-            UE_LOG(LogTemp, Log, TEXT("[Mage] %s reached wall attack slot"), *Member->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[Mage] %s reached wall %s slot"), *Member->GetName(),
+                Slot.bCanAttackWall ? TEXT("attack") : TEXT("waiting"));
             Member->StopMovement();
         }
         Slot.bArrived = bPositionReady;
@@ -1067,7 +1124,7 @@ void AEnemyMageAI::UpdateObstacleAction()
         FVector Direction = (Slot.Destination - Member->GetActorLocation()).GetSafeNormal2D();
         if (Slot.bMoveIssued && AI->GetPathFollowingComponent())
             Direction = AI->GetPathFollowingComponent()->GetCurrentDirection().GetSafeNormal2D();
-        float Speed = FMath::Min(NormalMovementSpeed, Ally ? Ally->MovementSpeed : NormalMovementSpeed);
+        float Speed = GroupSpeed;
         const float Interval = FMath::Max(0.05f, FollowUpdateInterval);
         for (const auto& Other : ObstacleSlots)
         {
@@ -1107,18 +1164,24 @@ void AEnemyMageAI::UpdateObstacleAction()
         BeginObstacleAction(Wall);
         return;
     }
-    if (!bReady || ObstaclePhase == EObstaclePhase::Attacking) return;
+    if (!bReady) return;
+    if (ObstaclePhase == EObstaclePhase::Attacking)
+    {
+        if (!bAttacking) StartCombat(Wall);
+        return;
+    }
     UE_LOG(LogTemp, Log, TEXT("[Mage] Group ready at %s; removing barrier"), *Wall->GetName());
     bBarrierRemovalForCombat = true;
     if (HasActiveBarrier() && !BeginBarrierRemoval()) return;
     ObstaclePhase = EObstaclePhase::Attacking;
     // Authorize every member before the first hit, which may destroy the wall.
     for (const auto& Slot : ObstacleSlots)
-        if (auto* Ally = Cast<AEnemySwordsmanAI>(Slot.Member.Get())) Ally->bEscortWallAttackAuthorized = true;
+        if (Slot.bCanAttackWall)
+            if (auto* Ally = Cast<AEnemySwordsmanAI>(Slot.Member.Get())) Ally->bEscortWallAttackAuthorized = true;
     // The leader lands the first hit.
     if (auto* Leader = FollowedSwordsman.Get()) Leader->AuthorizeEscortWallAttack(this, Wall);
     for (const auto& Slot : ObstacleSlots)
-        if (auto* Ally = Cast<AEnemySwordsmanAI>(Slot.Member.Get()))
+        if (auto* Ally = Slot.bCanAttackWall ? Cast<AEnemySwordsmanAI>(Slot.Member.Get()) : nullptr)
             if (Ally != FollowedSwordsman.Get() && IsValid(Wall) && Wall->IsAlive())
                 Ally->AuthorizeEscortWallAttack(this, Wall);
     if (IsValid(Wall) && Wall->IsAlive())
@@ -1132,6 +1195,13 @@ void AEnemyMageAI::UpdateObstacleAction()
 void AEnemyMageAI::UpdateCombat()
 {
     if (OwnsEscortMovement() && !bEscortMarchActive) return;
+    const float Now = GetWorld()->GetTimeSeconds();
+    for (auto It = RejectedWalls.CreateIterator(); It; ++It)
+    {
+        if (It.Key().IsValid() && Now - It.Value() < 6.f) continue;
+        if (It.Key() == FailedApproachWall) FailedApproachAnchors.Reset();
+        It.RemoveCurrent();
+    }
     bool bGroupAtCapitol = false;
     for (const auto& Weak : EscortGroup)
         bGroupAtCapitol |= Weak.IsValid() && Weak->IsAlive() &&
@@ -1183,11 +1253,15 @@ void AEnemyMageAI::UpdateCombat()
         StartCombat(CapitolBuilding);
         return;
     }
-    const float Now = GetWorld()->GetTimeSeconds();
     if (Now < NextSoloDecisionTime) return;
     NextSoloDecisionTime = Now + 1.f;
     FVector CapitolApproach;
     const bool bBlocked = !EnemyCombatNavigation::FindApproach(this, CapitolBuilding, AttackRange, CapitolApproach);
+    TryStartObstacleAction(bBlocked);
+}
+
+void AEnemyMageAI::TryStartObstacleAction(bool bCapitolBlocked)
+{
     struct FWallCandidate
     {
         ARICBuilding* Wall;
@@ -1199,9 +1273,9 @@ void AEnemyMageAI::UpdateCombat()
         auto* Wall = *It;
         if (!Wall->IsAlive() || Wall->BuildingType != ERICBuildingType::Barrier) continue;
         if (RejectedWalls.Contains(Wall)) continue;
-        if (!bBlocked && SoloAvoidedWall.Get() == Wall) continue;
+        if (!bCapitolBlocked && SoloAvoidedWall.Get() == Wall) continue;
         const float Distance = GetMageBuildingSurfaceDistance(this, Wall);
-        if (!bBlocked && Distance > WallDetectionRadius) continue;
+        if (!bCapitolBlocked && Distance > WallDetectionRadius) continue;
         Walls.Add({Wall, Distance});
     }
     Walls.Sort([](const FWallCandidate& A, const FWallCandidate& B)
@@ -1211,7 +1285,7 @@ void AEnemyMageAI::UpdateCombat()
     for (const FWallCandidate& Candidate : Walls)
     {
         ARICBuilding* Wall = Candidate.Wall;
-        if (!bBlocked && FMath::FRandRange(0.f, 100.f) >= SoloWallAttackChance)
+        if (!bCapitolBlocked && FMath::FRandRange(0.f, 100.f) >= SoloWallAttackChance)
         {
             SoloAvoidedWall = Wall;
             break;
@@ -1250,7 +1324,7 @@ bool AEnemyMageAI::EnsureMarchAnchor()
             LargestRadius = FMath::Max(LargestRadius, Weak->GetCapsuleComponent()->GetScaledCapsuleRadius());
     const float DomeRadius = HasActiveBarrier() ? ActiveBarrier->BarrierRadius : RegroupDistance;
     const float SafeRadius = DomeRadius * FMath::Clamp(BarrierSafetyFraction, 0.35f, 0.8f);
-    TArray<FVector> RejectedAnchors;
+    TArray<FVector> RejectedAnchors = BlockedEscortAnchors;
     for (int32 Attempt = 0; Attempt < 8; ++Attempt)
     {
         FVector Anchor;

@@ -13,6 +13,7 @@
 #include "AIController.h"
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
 #include "Navigation/PathFollowingComponent.h"
@@ -491,9 +492,13 @@ void AEnemySwordsmanAI::CheckWallAhead()
 
     if (FVector::Dist2D(GetActorLocation(), RejectedFromPosition) > 100.f)
         OnCombatNavigationChanged(nullptr);
+    const float Now = GetWorld()->GetTimeSeconds();
+    for (auto It = RejectedWalls.CreateIterator(); It; ++It)
+        if (!It.Key().IsValid() || Now - It.Value() >= FMath::Max(1.f, WallApproachTimeout))
+            It.RemoveCurrent();
     if (bApproachingWall && !IsEscortMovementControlled())
     {
-        UpdateWallApproach(FMath::Max(0.05f, WallCheckInterval));
+        UpdateWallApproach();
         return;
     }
     if (IsEscortCombatBlocked()) return;
@@ -711,34 +716,14 @@ void AEnemySwordsmanAI::StartWallAttack(AActor* Wall)
 
     StopMovement();
 
-    const float Distance = GetDistanceToWall(Wall);
-    ApproachStartTime = GetWorld()->GetTimeSeconds();
-    PreviousWallDistance = Distance;
-    StuckTime = 0.f;
-    bWallApproachMoveIssued = false;
     // In an escort this is only a proposal. The mage commands every approach.
     if (HasEscortMage()) return;
 
-    if (EnemyCombatNavigation::CanAttack(this, TargetWall, WallAttackDistance))
-    {
-        if (bEscortWallAttackAuthorized) BeginWallDamage();
-        else { bApproachingWall = true; SetActorTickEnabled(false); }
-    }
-    else
-    {
-        bApproachingWall = true;
-
-        ApproachStartTime =
-            GetWorld()->GetTimeSeconds();
-
-        PreviousWallDistance = Distance;
-        StuckTime = 0.f;
-
-        SetActorTickEnabled(false);
-    }
+    bApproachingWall = true;
+    UpdateWallApproach();
 }
 
-void AEnemySwordsmanAI::UpdateWallApproach(float DeltaSeconds)
+void AEnemySwordsmanAI::UpdateWallApproach()
 {
     if (IsWaitingForMage() || HasEscortMage()) return;
     ARICBuilding* Wall = TargetWall.Get();
@@ -751,35 +736,44 @@ void AEnemySwordsmanAI::UpdateWallApproach(float DeltaSeconds)
     auto* AI = Cast<AAIController>(GetController());
     if (!AI) return;
     const float Now = GetWorld()->GetTimeSeconds();
-    const float Distance = GetDistanceToWall(Wall);
-    if (Distance < PreviousWallDistance - 2.f)
+    if (FVector::DistSquared2D(GetActorLocation(), LastWallApproachPosition) >= FMath::Square(5.f))
     {
-        PreviousWallDistance = Distance;
+        LastWallApproachPosition = GetActorLocation();
         ApproachStartTime = Now;
     }
     if (bWallApproachMoveIssued && AI->GetMoveStatus() == EPathFollowingStatus::Moving &&
         Now - ApproachStartTime < FMath::Max(1.f, WallApproachTimeout)) return;
-    if (bWallApproachMoveIssued)
+    if (bRetriedWallApproach)
     {
-        UE_LOG(LogTemp, Warning, TEXT("[Swordsman] Reset wall %s: movement failed/no progress"), *GetNameSafe(Wall));
         RejectedWalls.Add(Wall, Now);
-        StopMovement();
-        StopWallAttack();
+        OnWallDestroyed();
         return;
     }
-    if (!EnemyCombatNavigation::FindApproach(this, Wall, WallAttackDistance, WallApproachDestination))
+    TArray<FVector> Reserved;
+    float Separation = GetCapsuleComponent()->GetScaledCapsuleRadius() * 2.f +
+        EnemyCombatNavigation::AcceptanceRadius * 2.f;
+    for (TActorIterator<AEnemySwordsmanAI> It(GetWorld()); It; ++It)
     {
-        UE_LOG(LogTemp, Warning, TEXT("[Swordsman] Rejected wall %s: no complete approach path"), *GetNameSafe(Wall));
-        RejectedWalls.Add(Wall, Now);
-        StopWallAttack();
+        const auto* Other = *It;
+        if (Other == this || !Other->IsAlive() || Other->TargetWall.Get() != Wall) continue;
+        Reserved.Add(Other->bWallApproachMoveIssued ? Other->WallApproachDestination : Other->GetActorLocation());
+        Separation = FMath::Max(Separation, GetCapsuleComponent()->GetScaledCapsuleRadius() +
+            Other->GetCapsuleComponent()->GetScaledCapsuleRadius() + EnemyCombatNavigation::AcceptanceRadius * 2.f);
+    }
+    if (bWallApproachMoveIssued) Reserved.Add(WallApproachDestination);
+    if (EnemyCombatNavigation::FindApproach(this, Wall, WallAttackDistance, WallApproachDestination,
+        Reserved, Separation) &&
+        AI->MoveToLocation(WallApproachDestination, EnemyCombatNavigation::AcceptanceRadius,
+            false, true, false, false, nullptr, false) == EPathFollowingRequestResult::RequestSuccessful)
+    {
+        bRetriedWallApproach = bWallApproachMoveIssued;
+        bWallApproachMoveIssued = true;
+        ApproachStartTime = Now;
+        LastWallApproachPosition = GetActorLocation();
         return;
     }
-    UE_LOG(LogTemp, Log, TEXT("[Swordsman] Confirmed approach %s: %s"),
-        *GetNameSafe(Wall), *WallApproachDestination.ToString());
-    bWallApproachMoveIssued = true;
-    ApproachStartTime = Now;
-    AI->MoveToLocation(WallApproachDestination, EnemyCombatNavigation::AcceptanceRadius,
-        false, true, false, false, nullptr, false);
+    RejectedWalls.Add(Wall, Now);
+    OnWallDestroyed();
 }
 
 void AEnemySwordsmanAI::BeginWallDamage()
@@ -815,6 +809,7 @@ void AEnemySwordsmanAI::StopWallApproach()
 {
     bApproachingWall = false;
     bWallApproachMoveIssued = false;
+    bRetriedWallApproach = false;
     SetActorTickEnabled(false);
 
     if (SavedWalkSpeed > 0.f &&
@@ -845,36 +840,17 @@ void AEnemySwordsmanAI::AttackWall()
         return;
     }
 
-    const float Distance = GetDistanceToWall(Wall);
-
     if (!EnemyCombatNavigation::CanAttack(this, Wall, WallAttackDistance))
     {
+        if (HasEscortMage()) return;
         GetWorldTimerManager().ClearTimer(WallAttackTimer);
-
         bApproachingWall = true;
-
-        ApproachStartTime =
-            GetWorld()->GetTimeSeconds();
-
-        PreviousWallDistance = Distance;
-        StuckTime = 0.f;
-
-        SetActorTickEnabled(false);
+        UpdateWallApproach();
         return;
     }
 
-    FVector LookDirection =
-        Wall->GetActorLocation() -
-        GetActorLocation();
-
-    LookDirection.Z = 0.f;
-
-    if (!LookDirection.IsNearlyZero())
-    {
-        SetActorRotation(LookDirection.Rotation());
-    }
-
     StopMovement();
+    EnemyCombatNavigation::FaceTarget(this, Wall);
     PlayAttackAnimation();
 
     FDamageEvent DamageEvent(
@@ -912,7 +888,8 @@ void AEnemySwordsmanAI::OnWallDestroyed()
 {
     StopWallAttack();
     // The mage owns the post-wall cast and releases the group on cast completion.
-    if (HasEscortMage()) { StopMovement(); return; }
+    StopMovement();
+    if (HasEscortMage()) return;
     if (IsAlive() && !IsWaitingForMage()) MoveToTarget();
 }
 

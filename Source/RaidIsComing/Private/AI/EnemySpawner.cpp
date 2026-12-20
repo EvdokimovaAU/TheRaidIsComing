@@ -550,60 +550,47 @@ bool AEnemySpawner::TrySpawnFromGroup(
         return false;
     }
 
-    // A pending pair is completed before spawning another swordsman. Both
-    // members are bound in the same scheduler call, before any behavior timer.
-    if (Group.RemainingMages > 0 && (Group.PendingCompanion.IsValid() || Group.RemainingSwordsmen > 0))
+    constexpr int32 MaxPairedMageSpawnFailures = 3;
+    // Complete a pending mage before starting another pair, including when its
+    // original companion has died or moved too far from the spawn point.
+    if (Group.RemainingMages > 0 &&
+        (Group.PairedMageSpawnFailures > 0 || Group.PendingCompanion.IsValid() || Group.RemainingSwordsmen > 0))
     {
         bool bSpawnedSword = false;
-        if (!Group.PendingCompanion.IsValid())
+        if (Group.PairedMageSpawnFailures == 0 && !Group.PendingCompanion.IsValid())
         {
             AEnemyAI* Sword = nullptr;
-            if (!SpawnEnemy(Group, SwordsmanClass, Group.RemainingSwordsmen, &Sword)) return false;
-            Group.PendingCompanion = Sword;
-            bSpawnedSword = true;
+            bSpawnedSword = SpawnEnemy(Group, SwordsmanClass, Group.RemainingSwordsmen, &Sword);
+            if (bSpawnedSword) Group.PendingCompanion = Sword;
         }
+        if (auto* Companion = Group.PendingCompanion.Get(); Companion && !Companion->IsAlive())
+            Group.PendingCompanion.Reset();
+        if (Group.PairedMageSpawnFailures >= MaxPairedMageSpawnFailures)
+            Group.PendingCompanion.Reset();
+
         AEnemyAI* MageActor = nullptr;
         if (SpawnEnemy(Group, MageClass, Group.RemainingMages, &MageActor))
         {
-            if (auto* Mage = Cast<AEnemyMageAI>(MageActor))
+            if (auto* Mage = Cast<AEnemyMageAI>(MageActor); Mage && Group.PendingCompanion.IsValid())
                 Mage->BindSpawnCompanion(Cast<AEnemySwordsmanAI>(Group.PendingCompanion.Get()));
             Group.PendingCompanion.Reset();
+            Group.PairedMageSpawnFailures = 0;
             return true;
         }
-        return bSpawnedSword;
+        if (Group.PendingCompanion.IsValid())
+            Group.PairedMageSpawnFailures = FMath::Min(Group.PairedMageSpawnFailures + 1, MaxPairedMageSpawnFailures);
+        if (bSpawnedSword) return true;
+        return SpawnEnemy(Group, TorchbearerClass, Group.RemainingTorchbearers);
     }
 
     // Spawn any remaining swordsmen.
-    if (Group.RemainingSwordsmen > 0)
-    {
-        return SpawnEnemy(
-            Group,
-            SwordsmanClass,
-            Group.RemainingSwordsmen
-        );
-    }
+    if (SpawnEnemy(Group, SwordsmanClass, Group.RemainingSwordsmen)) return true;
 
     // Spawn any remaining mages.
-    if (Group.RemainingMages > 0)
-    {
-        return SpawnEnemy(
-            Group,
-            MageClass,
-            Group.RemainingMages
-        );
-    }
+    if (SpawnEnemy(Group, MageClass, Group.RemainingMages)) return true;
 
     // Spawn torchbearers normally.
-    if (Group.RemainingTorchbearers > 0)
-    {
-        return SpawnEnemy(
-            Group,
-            TorchbearerClass,
-            Group.RemainingTorchbearers
-        );
-    }
-
-    return false;
+    return SpawnEnemy(Group, TorchbearerClass, Group.RemainingTorchbearers);
 }
 
 // SPAWN NEXT ENEMY

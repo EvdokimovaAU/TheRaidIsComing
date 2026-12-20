@@ -58,10 +58,12 @@ protected:
     ) override;
 
 private:
+    friend class FEnemyEscortObstacleTest;
     FTimerHandle BehaviorTimer;
     FTimerHandle IgniteTimer;
 
     TWeakObjectPtr<ARICBuilding> FireTarget;
+    TMap<TWeakObjectPtr<ARICBuilding>, float> RejectedFireWalls;
 
     bool bPreparingIgnition = false;
     bool bHasIgnitedTarget = false;
@@ -78,6 +80,11 @@ private:
 
     bool ApproachFireTarget(ARICBuilding* Building);
     float NextFireApproachTime = 0.f;
+    TWeakObjectPtr<ARICBuilding> FireApproachTarget;
+    FVector FireApproachGoal = FVector::ZeroVector;
+    FVector LastFireApproachPosition = FVector::ZeroVector;
+    float LastFireApproachProgressTime = 0.f;
+    bool bRetriedFireApproach = false;
 
     void StartIgnition(ARICBuilding* Building);
     void CompleteIgnition();

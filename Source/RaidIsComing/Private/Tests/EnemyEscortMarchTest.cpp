@@ -105,6 +105,23 @@ bool FEnemyEscortMarchTest::RunTest(const FString& Parameters)
         // simulation advances that frame as well as the world's delta time.
         ++GFrameCounter;
         World->Tick(LEVELTICK_All, 1.f / 30.f);
+        if (Scenario == 0 && Frame == 120 &&
+            TestTrue(TEXT("Escort has an active route to invalidate"), !Mage->EscortRoute.IsEmpty()))
+        {
+            Mage->bFinishingEscortMarch = true;
+            Mage->MarchAnchor = FVector(100000.f, 100000.f, 0.f);
+            for (int32 Retry = 0; Retry < 3; ++Retry) Mage->UpdateEscortMarch();
+            TestTrue(TEXT("Repeated move failures invalidate the blocked escort route"), Mage->EscortRoute.IsEmpty());
+            if (TestTrue(TEXT("Escort can rebuild a route for its retry"), Mage->BuildEscortRoute()))
+            {
+                Mage->bFinishingEscortMarch = true;
+                const FVector BlockedAnchor(100000.f, 100000.f, 0.f);
+                Mage->MarchAnchor = BlockedAnchor;
+                for (int32 Retry = 0; Retry < 3; ++Retry) Mage->UpdateEscortMarch();
+                TestTrue(TEXT("Second stall in the same place excludes the failed anchor"),
+                    Mage->BlockedEscortAnchors.Contains(BlockedAnchor));
+            }
+        }
         if (Recruit)
         {
             bRecruitReserved |= Mage->MeetingRecruit.Get() == Recruit;
