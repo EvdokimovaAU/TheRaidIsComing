@@ -35,14 +35,11 @@ bool FSearchlightZoneTest::RunTest(const FString& Parameters)
     Money->AddMoney(1);
     if (!TestTrue(TEXT("Build zone four with exact funds"), Site->Build(*Money))) return false;
     TestEqual(TEXT("Construction spends the displayed price"), Money->CurrentMoney, 0);
-    const auto* Panels = Site->Light->FindComponentByClass<UInstancedStaticMeshComponent>();
-    TestTrue(TEXT("Tower uses four sides and a roof made from the Fence model"), Panels && Panels->GetInstanceCount() == 5);
-    const UStaticMesh* TowerMesh = Panels ? Panels->GetStaticMesh() : nullptr;
+    const auto* Model = Site->Light->TowerMesh.Get();
+    const UStaticMesh* TowerMesh = Model ? Model->GetStaticMesh() : nullptr;
     if (TestNotNull(TEXT("Searchlight tower mesh"), TowerMesh))
     {
-        TestEqual(TEXT("Searchlight uses the supplied wooden model"), TowerMesh->GetFName(), FName(TEXT("Fence")));
-        TestTrue(TEXT("Tower uses the material with its imported wood texture"),
-            Panels->GetMaterial(0) && Panels->GetMaterial(0)->GetFName() == FName(TEXT("M_Fence")));
+        TestEqual(TEXT("Searchlight uses Spotlight"), TowerMesh->GetFName(), FName(TEXT("Spotlight")));
     }
     TestEqual(TEXT("Zone owns number"), Site->Light->ZoneNumber, 4);
     Money->AddMoney(Site->ConstructionCost * 2);
@@ -60,9 +57,9 @@ bool FSearchlightZoneTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Tower has the same warm narrow spotlight"), Tint.R > Tint.G && Tint.G > Tint.B &&
         Light->SpotLight->OuterConeAngle < 25.f);
     const auto* Beam = Light->FindComponentByClass<UProceduralMeshComponent>();
-    TestTrue(TEXT("Tower light shaft starts above the wooden platform"),
-        Panels && Beam && Beam->IsVisible() && Beam->GetComponentLocation().Equals(Light->GetBeamOrigin()) &&
-        Light->GetBeamOrigin().Z > Panels->Bounds.GetBox().Max.Z);
+    TestTrue(TEXT("Tower light shaft starts above the model"),
+        Model && Beam && Beam->IsVisible() && Beam->GetComponentLocation().Equals(Light->GetBeamOrigin()) &&
+        Light->GetBeamOrigin().Z > Model->Bounds.GetBox().Max.Z);
     Light->bFollowMouseCursor = false;
     Light->SetPlayerControl(true);
     const float Pitch = Light->SpotLight->GetComponentRotation().Pitch;
@@ -96,10 +93,11 @@ bool FSearchlightZoneTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Height"), View.Location.Z, 1500.);
     TestEqual(TEXT("Zoom"), View.FOV, 72.f);
     TestTrue(TEXT("Pitch and yaw"), View.Rotation.Equals(FRotator(-45, 0, 0)));
-    const FVector Previous = View.Location;
     View.Location = FVector(110, 220, 1500);
+    View.Rotation = FRotator(-60, 110, 0);
     Camera->ModifyCamera(.016f, View);
-    TestTrue(TEXT("Manual pan still applies"), View.Location.Equals(Previous + FVector(10,20,0)));
+    TestTrue(TEXT("Focus remains centered after orbiting"), (View.Location + View.Rotation.Vector() *
+        (-View.Location.Z / View.Rotation.Vector().Z)).Equals(Target, .01));
 
     Camera->CenterOn(FVector(1200, 900, 0));
     Camera->ClearOffset();

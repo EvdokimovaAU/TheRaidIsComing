@@ -28,9 +28,6 @@ ASearchlightZone::ASearchlightZone()
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Tower(
         TEXT("/Game/Assets/Buildings/Spotlight.Spotlight"));
     DefaultTowerMesh = Tower.Object;
-    static ConstructorHelpers::FObjectFinder<UStaticMesh> TowerPanel(
-        TEXT("/Game/Assets/Buildings/Fence.Fence"));
-    TowerPanelMesh = TowerPanel.Object;
     Pad->SetStaticMesh(Disc.Object);
     Pad->SetRelativeScale3D(FVector(2.6, 2.6, .08));
     Pad->SetRelativeLocation(FVector(0, 0, 6));
@@ -238,41 +235,8 @@ bool ASearchlightZone::Build(URICMoneyComponent& Money)
 
 void ASearchlightZone::InstallTowerModel(ASearchlight& Searchlight)
 {
-    if (TowerPanelMesh)
-    {
-        constexpr double HalfWidth = 105.0;
-        const FBoxSphereBounds Bounds = TowerPanelMesh->GetBounds();
-        auto* Tower = NewObject<UInstancedStaticMeshComponent>(&Searchlight, TEXT("SearchlightTowerPanels"));
-        Searchlight.AddInstanceComponent(Tower);
-        Tower->SetupAttachment(Searchlight.GetRootComponent());
-        Tower->SetStaticMesh(TowerPanelMesh);
-        Tower->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-        Tower->SetCollisionResponseToAllChannels(ECR_Ignore);
-        Tower->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
-        Tower->SetCanEverAffectNavigation(false);
-        const FVector WallScale(0.5, HalfWidth / FMath::Max(1.0, Bounds.BoxExtent.Y),
-            LampHeight * 0.5 / FMath::Max(1.0, Bounds.BoxExtent.Z));
-        const double WallHalfThickness = WallScale.X * Bounds.BoxExtent.X;
-        for (int32 Side = 0; Side < 4; ++Side)
-        {
-            const FRotator Rotation(0.0, Side * 90.0, 0.0);
-            const FVector WallCenter(HalfWidth - WallHalfThickness, 0.0, LampHeight * 0.5);
-            Tower->AddInstance(FTransform(Rotation, Rotation.RotateVector(WallCenter - Bounds.Origin * WallScale),
-                WallScale));
-        }
-        const FRotator PlatformRotation(90.0, 0.0, 0.0);
-        const FVector PlatformScale(0.5, WallScale.Y, HalfWidth / FMath::Max(1.0, Bounds.BoxExtent.Z));
-        const FVector PlatformCenter(0.0, 0.0, LampHeight - WallHalfThickness);
-        Tower->AddInstance(FTransform(PlatformRotation,
-            PlatformCenter - PlatformRotation.RotateVector(Bounds.Origin * PlatformScale), PlatformScale));
-        Tower->RegisterComponent();
-        Searchlight.TowerMesh->SetStaticMesh(nullptr);
-        BaseRadius = FMath::Max(BaseRadius, float(FMath::Sqrt(2.0) * HalfWidth));
-        return;
-    }
-
     auto* Tower = Searchlight.TowerMesh.Get();
-    if (!Tower->GetStaticMesh())
+    if (DefaultTowerMesh && Tower->GetStaticMesh() != DefaultTowerMesh)
     {
         Tower->SetStaticMesh(DefaultTowerMesh);
         if (DefaultTowerMesh)

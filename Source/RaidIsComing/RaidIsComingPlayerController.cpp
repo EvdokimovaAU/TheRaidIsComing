@@ -7,6 +7,7 @@
 #include "Lighting/Searchlight.h"
 #include "Lighting/SearchlightZone.h"
 #include "Lighting/SearchlightCameraOffset.h"
+#include "Components/StaticMeshComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/PlayerStart.h"
@@ -1204,7 +1205,13 @@ void ARaidIsComingPlayerController::SelectLight(ASearchlightZone* Zone)
     if (!LightCameraOffset.IsValid() && PlayerCameraManager)
         LightCameraOffset = Cast<USearchlightCameraOffset>(
             PlayerCameraManager->AddNewCameraModifier(USearchlightCameraOffset::StaticClass()));
-    if (LightCameraOffset.IsValid()) LightCameraOffset->CenterOn(Zone->GetActorLocation());
+    if (LightCameraOffset.IsValid())
+    {
+        const UStaticMeshComponent* Model = Zone->Light->TowerMesh.Get();
+        const FVector Center = Model && Model->GetStaticMesh()
+            ? Model->Bounds.Origin : Zone->GetActorLocation();
+        LightCameraOffset->CenterOn(Center);
+    }
 }
 
 bool ARaidIsComingPlayerController::HandleLightKey(const FKey& Key)

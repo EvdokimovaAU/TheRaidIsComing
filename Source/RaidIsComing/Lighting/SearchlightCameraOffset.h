@@ -5,34 +5,27 @@
 #include "Camera/CameraModifier.h"
 #include "SearchlightCameraOffset.generated.h"
 
-// Apply a world-space pan after the usual camera rig has evaluated.
+// Keep the selected model on the camera's center ray as the rig rotates.
 UCLASS()
 class RAIDISCOMING_API USearchlightCameraOffset : public UCameraModifier
 {
     GENERATED_BODY()
 public:
-    void CenterOn(FVector Target) { PendingTarget = Target; }
-    void ClearOffset()
-    {
-        PendingTarget.Reset();
-        Pan = FVector::ZeroVector;
-    }
+    void CenterOn(FVector Target) { FocusTarget = Target; }
+    void ClearOffset() { FocusTarget.Reset(); }
+
     virtual bool ModifyCamera(float DeltaTime, FMinimalViewInfo& POV) override
     {
-        if (PendingTarget.IsSet())
+        if (!FocusTarget.IsSet()) return false;
+        const FVector Target = FocusTarget.GetValue();
+        const FVector Ray = POV.Rotation.Vector();
+        if (FMath::Abs(Ray.Z) > KINDA_SMALL_NUMBER)
         {
-            const FVector Target = PendingTarget.GetValue();
-            const FVector Ray = POV.Rotation.Vector();
-            FVector Center = POV.Location;
-            if (Ray.Z < -KINDA_SMALL_NUMBER)
-                Center += Ray * ((Target.Z - Center.Z) / Ray.Z);
-            Pan = FVector(Target.X - Center.X, Target.Y - Center.Y, 0);
-            PendingTarget.Reset();
+            const FVector Center = POV.Location + Ray * ((Target.Z - POV.Location.Z) / Ray.Z);
+            POV.Location += FVector(Target.X - Center.X, Target.Y - Center.Y, 0);
         }
-        POV.Location += Pan;
         return false;
     }
 private:
-    TOptional<FVector> PendingTarget;
-    FVector Pan = FVector::ZeroVector;
+    TOptional<FVector> FocusTarget;
 };
