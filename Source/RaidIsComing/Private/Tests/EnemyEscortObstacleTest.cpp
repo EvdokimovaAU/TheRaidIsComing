@@ -174,6 +174,17 @@ bool FEnemyEscortObstacleTest::RunTest(const FString& Parameters)
     Second->OnObstacleDetected(Wall);
     TestFalse(TEXT("Only the leader proposes an escort target"), Second->IsAttackingWall());
     const float InitialHP = Wall->CurrentHP;
+    First->Capitol = Wall;
+    First->WallAttackDecisions.Add(Wall, false);
+    if (TestTrue(TEXT("An alternate route exists for the bypass decision"), First->HasFreePathToCapitol()))
+    {
+        First->OnObstacleDetected(Wall);
+        First->OnObstacleDetected(Wall);
+        TestFalse(TEXT("A cached bypass decision does not become an attack on the next check"), First->IsAttackingWall());
+    }
+    First->Capitol = nullptr;
+    First->NextCapitolRouteCheck = 0.f;
+    First->WallAttackDecisions.Add(Wall, true);
     First->OnObstacleDetected(Wall);
     if (!TestTrue(TEXT("Leader proposes the detected wall"), First->TargetWall.Get() == Wall)) return false;
     TestFalse(TEXT("Leader proposal cannot authorize damage"), First->IsEscortWallAttackAuthorized());

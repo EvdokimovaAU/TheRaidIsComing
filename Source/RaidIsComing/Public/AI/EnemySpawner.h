@@ -129,6 +129,7 @@ private:
     TArray<FActiveSpawnGroup> ActiveGroups;
 
     TSet<TWeakObjectPtr<AEnemyAI>> RegisteredEnemies;
+    TMap<TWeakObjectPtr<ATargetPoint>, int32> NextLaneByEntrance;
 
     FTimerHandle SpawnTimer;
 

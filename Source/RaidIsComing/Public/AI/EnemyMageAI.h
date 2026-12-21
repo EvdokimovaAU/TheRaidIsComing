@@ -156,6 +156,7 @@ public:
 
     bool OwnsEscortMovement() const;
     bool CanSelectEscortObstacle(const AEnemySwordsmanAI* Ally) const;
+    bool IsAttackingBuilding(const ARICBuilding* Building) const;
     bool FindEscortMarchDestination(AEnemySwordsmanAI* Ally, FVector& Destination);
     bool BindSpawnCompanion(AEnemySwordsmanAI* Ally);
     bool IsEscortMarching() const

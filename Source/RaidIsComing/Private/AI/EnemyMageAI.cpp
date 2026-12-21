@@ -868,6 +868,11 @@ bool AEnemyMageAI::CanSelectEscortObstacle(const AEnemySwordsmanAI* Ally) const
         (!FollowedSwordsman.IsValid() || FollowedSwordsman.Get() == Ally);
 }
 
+bool AEnemyMageAI::IsAttackingBuilding(const ARICBuilding* Building) const
+{
+    return IsAlive() && bAttacking && CombatTarget.Get() == Building;
+}
+
 bool AEnemyMageAI::StageEscortAtWall(ARICBuilding* Wall)
 {
     if (ObstaclePhase == EObstaclePhase::None) BeginObstacleAction(Wall);

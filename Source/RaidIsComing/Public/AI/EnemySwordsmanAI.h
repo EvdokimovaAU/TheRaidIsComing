@@ -160,6 +160,7 @@ private:
     bool IsEscortMovementControlled() const;
     bool IsEscortCombatBlocked() const;
     TMap<TWeakObjectPtr<ARICBuilding>, float> RejectedWalls;
+    TMap<TWeakObjectPtr<ARICBuilding>, bool> WallAttackDecisions;
     FVector WallApproachDestination = FVector::ZeroVector;
     bool bWallApproachMoveIssued = false;
     bool bRetriedWallApproach = false;

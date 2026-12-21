@@ -440,7 +440,7 @@ void AEnemySwordsmanAI::MoveToTarget()
         if (!HasFreePathToCapitol()) return;
         Destination = CachedCapitolDestination;
     }
-    if (StartCapitolLaneMove(Destination)) return;
+    if (!HasEscortMage() && StartCapitolLaneMove(Destination)) return;
     const auto Result = AI->MoveToLocation(Destination, EnemyCombatNavigation::AcceptanceRadius,
         false, true, false, false, nullptr, false);
     if (Result == EPathFollowingRequestResult::RequestSuccessful)
@@ -563,7 +563,9 @@ void AEnemySwordsmanAI::CheckWallAhead()
             continue;
         }
 
-        if (RejectedWalls.Contains(Cast<ARICBuilding>(Actor))) continue;
+        auto* Wall = CastChecked<ARICBuilding>(Actor);
+        const bool* Decision = WallAttackDecisions.Find(Wall);
+        if (RejectedWalls.Contains(Wall) || (Decision && !*Decision)) continue;
         const float Distance = GetDistanceToWall(Actor);
 
         if (Distance > WallDetectionDistance)
@@ -659,6 +661,23 @@ void AEnemySwordsmanAI::OnObstacleDetected(
         return;
     }
 
+    if (HasFreePathToCapitol())
+    {
+        auto* Wall = CastChecked<ARICBuilding>(Obstacle);
+        bool* Decision = WallAttackDecisions.Find(Wall);
+        if (!Decision)
+        {
+            constexpr float AttackProbability = 0.70f;
+            Decision = &WallAttackDecisions.Add(Wall, FMath::FRand() < AttackProbability);
+            UE_LOG(LogTemp, Log, TEXT("[Swordsman] %s chose to %s %s"), *GetName(),
+                *Decision ? TEXT("attack") : TEXT("bypass"), *GetNameSafe(Wall));
+        }
+        if (!*Decision)
+        {
+            MoveToTarget();
+            return;
+        }
+    }
     StartWallAttack(Obstacle);
 }
 
@@ -984,6 +1003,10 @@ void AEnemySwordsmanAI::AttackCapitol()
         MoveToTarget();
         return;
     }
+
+    if (const auto* Mage = Cast<AEnemyMageAI>(EscortMage.Get());
+        IsValid(Mage) && Mage->IsAlive() && !Mage->IsAttackingBuilding(Building))
+        return;
 
     EnemyCombatNavigation::FaceTarget(this, Building);
     PlayAttackAnimation();

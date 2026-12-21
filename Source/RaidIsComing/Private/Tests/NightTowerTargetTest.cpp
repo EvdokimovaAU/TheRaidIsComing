@@ -26,6 +26,7 @@ bool FNightTowerTargetTest::RunTest(const FString& Parameters)
     Light->bFollowMouseCursor = false;
     Light->SetActivationRequested(true);
     Light->SpotLight->SetWorldLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+    Light->SpotLight->SetOuterConeAngle(40.f);
 
     auto* Enemy = World->SpawnActor<AEnemySwordsmanAI>(FVector(-500, 0, 0), FRotator::ZeroRotator);
     auto* Torchbearer = World->SpawnActor<AEnemyTorchbearerAI>(FVector(-500, 200, 0), FRotator::ZeroRotator);
@@ -42,8 +43,11 @@ bool FNightTowerTargetTest::RunTest(const FString& Parameters)
     };
 
     // Fresh towers in each phase can fire immediately, independently of the first pair's cooldown.
-    for (int32 Phase = 0; Phase < 2; ++Phase)
+    constexpr float BeamYaw[] = {0.f, 180.f, 90.f};
+    for (int32 Phase = 0; Phase < 3; ++Phase)
     {
+        const bool bTargetInLight = Phase == 1;
+        Light->SpotLight->SetWorldRotation(FRotator(0, BeamYaw[Phase], 0));
         const float Y = Phase * 200.f;
         auto* Archer = World->SpawnActor<AArcherTowerAI>(FVector(500, Y, 0), FRotator::ZeroRotator);
         auto* Mage = World->SpawnActor<AMageTowerAI>(FVector(700, Y, 0), FRotator::ZeroRotator);
@@ -57,22 +61,15 @@ bool FNightTowerTargetTest::RunTest(const FString& Parameters)
         Archer->SetProjectileSpawnPoint(Archer->GetRootComponent());
         Mage->SetProjectileSpawnPoint(Mage->GetRootComponent());
 
+        TestEqual(TEXT("Swordsman is only illuminated during the middle phase"), Light->IsActorIlluminated(Enemy), bTargetInLight);
         if (Phase == 0)
-        {
-            Light->Tick(0.016f);
             TestTrue(TEXT("Beam illuminates tower"), Light->IsActorIlluminated(Archer));
-            TestFalse(TEXT("Torchbearer has never been revealed"), Torchbearer->bRevealedBySearchlight);
-            TestFalse(TEXT("Swordsman has never been revealed"), Enemy->bRevealedBySearchlight);
-            Archer->Target = Mage->Target = Enemy;
-            Archer->Attack();
-            Mage->Attack();
-            CheckShots(0);
-        }
-        else
+        if (bTargetInLight)
         {
-            auto* EdgeEnemy = World->SpawnActor<AEnemyTorchbearerAI>(FVector(-500, 500, 0), FRotator::ZeroRotator);
+            auto* EdgeEnemy = World->SpawnActor<AEnemySwordsmanAI>(FVector(-500, -260, 0), FRotator::ZeroRotator);
             if (!TestNotNull(TEXT("Enemy at range boundary"), EdgeEnemy)) return false;
             EdgeEnemy->RouteProgress = Enemy->RouteProgress + 1.f;
+            TestTrue(TEXT("Boundary enemy is illuminated"), Light->IsActorIlluminated(EdgeEnemy));
             for (APlayerAI* Tower : {static_cast<APlayerAI*>(Archer), static_cast<APlayerAI*>(Mage)})
             {
                 Tower->AttackRange = FVector::Distance(Tower->GetActorLocation(), EdgeEnemy->GetActorLocation()) - 10.f;
@@ -84,24 +81,20 @@ bool FNightTowerTargetTest::RunTest(const FString& Parameters)
 
         Archer->FindTarget();
         Mage->FindTarget();
-        AEnemyAI* Expected = Phase == 0 ? static_cast<AEnemyAI*>(Torchbearer) : Enemy;
-        TestTrue(TEXT("Both towers select eligible enemy"), Archer->Target == Expected && Mage->Target == Expected);
+        AEnemyAI* Expected = bTargetInLight ? Enemy : nullptr;
+        TestTrue(TEXT("Both towers only select currently illuminated enemies"), Archer->Target == Expected && Mage->Target == Expected);
+        Archer->Target = Mage->Target = Enemy;
         Archer->Attack();
         Mage->Attack();
-        CheckShots(Phase + 1);
+        CheckShots(Phase == 0 ? 0 : 1);
 
         if (Phase == 0)
         {
+            Archer->Target = Mage->Target = Torchbearer;
+            Archer->Attack();
+            Mage->Attack();
+            CheckShots(0);
             Torchbearer->Destroy();
-            Archer->FindTarget();
-            Mage->FindTarget();
-            TestTrue(TEXT("Neither tower selects a hidden swordsman"), !Archer->Target && !Mage->Target);
-            Light->SpotLight->SetWorldRotation(FRotator(0, 180, 0));
-            Light->Tick(0.016f);
-            TestTrue(TEXT("Beam reveals swordsman"), Enemy->bRevealedBySearchlight);
-            Light->SpotLight->SetWorldRotation(FRotator(0, 90, 0));
-            Light->Tick(0.016f);
-            TestFalse(TEXT("Beam has left swordsman"), Light->IsActorIlluminated(Enemy));
         }
     }
     return true;

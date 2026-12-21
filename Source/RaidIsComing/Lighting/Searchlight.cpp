@@ -1,11 +1,8 @@
 #include "Searchlight.h"
 
-#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 #include "DayNightManager.h"
 #include "SearchlightZone.h"
-#include "AI/EnemyAI.h"
-#include "Engine/OverlapResult.h"
 #include "InputCoreTypes.h"
 #include "Construction/RICBuilding.h"
 #include "Construction/RICBuildZone.h"
@@ -525,7 +522,6 @@ void ASearchlight::Tick(float DeltaSeconds)
         Marker->SetAimOutlineVisible(bPlayerControlled &&
             PreviousRotation.AngularDistance(SpotLight->GetComponentQuat()) > FMath::DegreesToRadians(0.02));
     FaceBeamToCamera();
-    RevealEnemiesInBeam();
 }
 
 void ASearchlight::CreateCapitolBeamVisual(double GroundZ)
@@ -589,37 +585,6 @@ void ASearchlight::FaceBeamToCamera()
     if (FMath::Square(LocalEye.Y) + FMath::Square(LocalEye.Z) <= UE_SMALL_NUMBER) return;
     const double Roll = FMath::Atan2(-LocalEye.Y, LocalEye.Z);
     CapitolBeamVisual->SetRelativeRotation(FQuat(FVector::ForwardVector, Roll));
-}
-
-void ASearchlight::RevealEnemiesInBeam()
-{
-    TRACE_CPUPROFILER_EVENT_SCOPE(RIC_RevealEnemiesInBeam);
-
-    if (!IsLightActive() || !SpotLight->bAffectsWorld) return;
-
-    const float Range = SpotLight->AttenuationRadius;
-    if (!FMath::IsFinite(Range) || Range <= 0.f) return;
-
-    TArray<FOverlapResult> Hits;
-    GetWorld()->OverlapMultiByObjectType(Hits, SpotLight->GetComponentLocation(), FQuat::Identity,
-        FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeSphere(Range));
-    TOptional<SearchlightGeometry::FBeam> Beam;
-    TSet<AEnemyAI*, DefaultKeyFuncs<AEnemyAI*>, TInlineSetAllocator<16>> CheckedEnemies;
-    for (const FOverlapResult& Hit : Hits)
-    {
-        auto* Enemy = Cast<AEnemyAI>(Hit.GetActor());
-        if (!IsValid(Enemy) || Enemy->bRevealedBySearchlight || !Enemy->IsAlive()) continue;
-        bool bAlreadyChecked;
-        CheckedEnemies.Add(Enemy, &bAlreadyChecked);
-        if (bAlreadyChecked) continue;
-        if (!Beam.IsSet())
-        {
-            Beam = MakeSearchlightBeam(*SpotLight);
-            if (!Beam.IsSet()) return;
-        }
-        if (SearchlightGeometry::IsIlluminated(Enemy, Beam.GetValue()))
-            Enemy->bRevealedBySearchlight = true;
-    }
 }
 
 void ASearchlight::UpdateBeamRotation(float DeltaSeconds)

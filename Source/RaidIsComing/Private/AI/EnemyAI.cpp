@@ -23,8 +23,10 @@
 #include "Components/SkeletalMeshComponent.h"
 
 #include "Construction/RICMoneyComponent.h"
+#include "Construction/RICPassage.h"
 
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogRICEnemyMovement, Log, All);
@@ -263,7 +265,8 @@ bool AEnemyAI::FindCapitolLane(const FVector& Goal, FVector& Waypoint, TArray<FV
     TRACE_CPUPROFILER_EVENT_SCOPE(RIC_FindCapitolLane);
 
     const FString Level = UGameplayStatics::GetCurrentLevelName(this);
-    if (bPassedLane || (Level != TEXT("Level_2") && Level != TEXT("Level_3"))) return false;
+    if (bPassedLane || (Level != TEXT("Level_1") && Level != TEXT("Level_2") && Level != TEXT("Level_3")))
+        return false;
 
     const FVector Start = GetActorLocation();
     auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
@@ -272,8 +275,11 @@ bool AEnemyAI::FindCapitolLane(const FVector& Goal, FVector& Waypoint, TArray<FV
         Nav->FindPathToLocationSynchronously(GetWorld(), Start, Goal, this);
     if (!IsValid(Direct) || !Direct->IsValid() || Direct->IsPartial()) return false;
 
-    // Use the Capitol center so its attack slot cannot bias the side of the fork.
-    const FVector Forward = (Capitol->GetActorLocation() - Start).GetSafeNormal2D();
+    if (!LaneOrigin.IsSet()) LaneOrigin = Start;
+    const FVector Origin = LaneOrigin.GetValue();
+    const FVector Center = Capitol->GetActorLocation();
+    const FVector Forward = (Center - Origin).GetSafeNormal2D();
+    if (Forward.IsNearlyZero()) return false;
     const FVector Right(-Forward.Y, Forward.X, 0);
     double Bend = 0;
     FVector Corner = Start;
@@ -281,7 +287,7 @@ bool AEnemyAI::FindCapitolLane(const FVector& Goal, FVector& Waypoint, TArray<FV
     {
         const FVector Point = Direct->PathPoints[Index];
         if (FVector::Dist2D(Point, Goal) < 250.0) continue;
-        const double Offset = FVector::DotProduct(Point - Start, Right);
+        const double Offset = FVector::DotProduct(Point - Origin, Right);
         if (FMath::Abs(Offset) > FMath::Abs(Bend))
         {
             Corner = Point;
@@ -289,44 +295,54 @@ bool AEnemyAI::FindCapitolLane(const FVector& Goal, FVector& Waypoint, TArray<FV
         }
     }
     if (ChosenLane == INDEX_NONE) ChosenLane = FMath::RandRange(0, 1);
-    FVector Candidate;
-    if (FMath::Abs(Bend) < 150.0)
-    {
-        // Level_3's outer approach is open. Split the approach evenly
-        // around its centerline before the two sides converge at the Capitol.
-        const double Distance = FVector::Dist2D(Start, Goal);
-        if (Level != TEXT("Level_3") || Distance < 900.0) return false;
-        const double Offset = FMath::Min(350.0, Distance * 0.15);
-        Candidate = (Start + Goal) * 0.5 + Right * (ChosenLane ? Offset : -Offset);
-    }
-    else if ((ChosenLane == 1) == (Bend > 0))
-    {
-        bPassedLane = true;
-        return false;
-    }
-    else
-    {
-        Candidate = Corner - Right * (2.0 * Bend);
-    }
-    FNavLocation Opposite;
-    if (!Nav->ProjectPointToNavigation(Candidate, Opposite, FVector(180, 180, 250)))
-        return false;
-    auto* First = Nav->FindPathToLocationSynchronously(GetWorld(), Start, Opposite.Location, this);
-    auto* Last = Nav->FindPathToLocationSynchronously(GetWorld(), Opposite.Location, Goal, this);
-    for (auto* Leg : { First, Last })
-        if (!IsValid(Leg) || !Leg->IsValid() || Leg->IsPartial() || Leg->PathPoints.Num() < 2) return false;
+    const double Side = ChosenLane == 1 ? 1.0 : -1.0;
+    const double Distance = FVector::Dist2D(Start, Center);
+    if (Bend * Side >= 150.0 || Distance < 350.0) return false;
 
-    const double ApproachAllowance = 2.0 * FVector::Dist2D(Goal, Capitol->GetActorLocation());
-    if (First->GetPathLength() + Last->GetPathLength() > 1.15 * Direct->GetPathLength() + ApproachAllowance)
-        return false;
-    Waypoint = Opposite.Location;
-    if (Route)
+    TArray<FVector, TInlineAllocator<12>> Candidates;
+    for (TActorIterator<ARICPassage> It(GetWorld()); It; ++It)
     {
-        *Route = First->PathPoints;
-        const auto& Tail = Last->PathPoints;
-        Route->Append(Tail.GetData() + 1, Tail.Num() - 1);
+        const FVector Location = It->GetActorLocation();
+        if (It->IsOpen() && FVector::Dist2D(Location, Center) < Distance - 20.0 &&
+            FVector::DotProduct(Location - Origin, Right) * Side >= 120.0)
+            Candidates.Add(Location);
     }
-    return true;
+    Candidates.StableSort([&Start, &Goal](const FVector& A, const FVector& B)
+    {
+        return FVector::Dist2D(Start, A) + FVector::Dist2D(A, Goal) <
+            FVector::Dist2D(Start, B) + FVector::Dist2D(B, Goal);
+    });
+    if (FMath::Abs(Bend) >= 150.0) Candidates.Add(Corner - Right * (2.0 * Bend));
+    const FVector Midpoint = (Start + Center) * 0.5;
+    Candidates.Add(Midpoint + Right * (Side * FMath::Clamp(Distance * 0.28, 160.0, 520.0)));
+    Candidates.Add(Midpoint + Right * (Side * FMath::Clamp(Distance * 0.48, 220.0, 780.0)));
+
+    const double MaxLength = 1.7 * Direct->GetPathLength() + 2.0 * FVector::Dist2D(Goal, Center);
+    for (const FVector& Candidate : Candidates)
+    {
+        FNavLocation Projected;
+        if (!Nav->ProjectPointToNavigation(Candidate, Projected, FVector(110, 110, 250)) ||
+            FVector::DotProduct(Projected.Location - Origin, Right) * Side < 90.0)
+            continue;
+        const auto* First = Nav->FindPathToLocationSynchronously(GetWorld(), Start, Projected.Location, this);
+        if (!IsValid(First) || !First->IsValid() || First->IsPartial() || First->PathPoints.Num() < 2 ||
+            First->GetPathLength() > MaxLength)
+            continue;
+        const auto* Last = Nav->FindPathToLocationSynchronously(GetWorld(), Projected.Location, Goal, this);
+        if (!IsValid(Last) || !Last->IsValid() || Last->IsPartial() || Last->PathPoints.Num() < 2 ||
+            First->GetPathLength() + Last->GetPathLength() > MaxLength)
+            continue;
+        Waypoint = Projected.Location;
+        if (Route)
+        {
+            *Route = First->PathPoints;
+            const auto& Tail = Last->PathPoints;
+            Route->Append(Tail.GetData() + 1, Tail.Num() - 1);
+        }
+        UE_LOG(LogRICEnemyMovement, Log, TEXT("%s chose side %d via %s"), *GetName(), ChosenLane, *Waypoint.ToString());
+        return true;
+    }
+    return false;
 }
 
 bool AEnemyAI::StartCapitolLaneMove(const FVector& Goal)
@@ -344,7 +360,7 @@ bool AEnemyAI::StartCapitolLaneMove(const FVector& Goal)
         [this, Following, Request](FAIRequestID Finished, const FPathFollowingResult& Result)
         {
             if (Finished != Request) return;
-            if (!Result.IsInterrupted() && IsAlive())
+            if (Result.IsSuccess() && IsAlive())
             {
                 bPassedLane = true;
                 GetWorldTimerManager().SetTimerForNextTick(this, &AEnemyAI::MoveToTarget);

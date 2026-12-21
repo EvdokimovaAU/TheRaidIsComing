@@ -21,8 +21,6 @@ class RAIDISCOMING_API AEnemyAI : public AAIBase
     GENERATED_BODY()
 
 public:
-    // Shared by all towers for the lifetime of this enemy.
-    bool bRevealedBySearchlight = false;
     AEnemyAI();
 
     UPROPERTY(BlueprintAssignable, Category = "AI|Events")
@@ -110,7 +108,9 @@ protected:
     ) override;
 
 private:
+    friend class AEnemySpawner;
     int32 ChosenLane = INDEX_NONE;
+    TOptional<FVector> LaneOrigin;
     bool bPassedLane = false;
     FDelegateHandle LaneFinished;
     FTimerHandle MovementStartTimer;

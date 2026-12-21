@@ -486,6 +486,7 @@ AEnemyAI* AEnemySpawner::SpawnEnemy(
         if (IsValid(Enemy)) Enemy->Destroy();
         return nullptr;
     }
+    Enemy->ChosenLane = NextLaneByEntrance.FindRef(Point);
     Enemy->SetCapitol(Capitol.Get());
     EnemyCombatNavigation::FaceTarget(Enemy, Capitol.Get());
     return Enemy;
@@ -504,6 +505,12 @@ bool AEnemySpawner::TrySpawnFromGroup(
     FActiveSpawnGroup& Group, ATargetPoint* AlternatePoint, int32 PairPlacementAttempts)
 {
     ATargetPoint* Point = IsValid(AlternatePoint) ? AlternatePoint : Group.SpawnPoint.Get();
+    const auto RegisterGroup = [this, Point](AEnemyAI* Enemy, int32& RemainingCount)
+    {
+        RegisterSpawnedEnemy(Enemy, RemainingCount);
+        int32& NextLane = NextLaneByEntrance.FindOrAdd(Point);
+        NextLane = 1 - NextLane;
+    };
     if (Group.RemainingSwordsmen > 0 && Group.RemainingMages > 0)
     {
         // Do not commit either actor to the wave until both have a place and a shared escort.
@@ -521,7 +528,7 @@ bool AEnemySpawner::TrySpawnFromGroup(
             AEnemyAI* MageActor = SpawnEnemy(Point, MageClass, Sword);
             if (auto* Mage = Cast<AEnemyMageAI>(MageActor); Mage && Mage->BindSpawnCompanion(Sword))
             {
-                RegisterSpawnedEnemy(Sword, Group.RemainingSwordsmen);
+                RegisterGroup(Sword, Group.RemainingSwordsmen);
                 RegisterSpawnedEnemy(Mage, Group.RemainingMages);
                 return true;
             }
@@ -535,13 +542,13 @@ bool AEnemySpawner::TrySpawnFromGroup(
         if (Group.RemainingSwordsmen > 0)
             if (auto* Sword = SpawnEnemy(Point, SwordsmanClass))
             {
-                RegisterSpawnedEnemy(Sword, Group.RemainingSwordsmen);
+                RegisterGroup(Sword, Group.RemainingSwordsmen);
                 return true;
             }
         if (Group.RemainingMages > 0)
             if (auto* Mage = SpawnEnemy(Point, MageClass))
             {
-                RegisterSpawnedEnemy(Mage, Group.RemainingMages);
+                RegisterGroup(Mage, Group.RemainingMages);
                 return true;
             }
     }
@@ -549,7 +556,7 @@ bool AEnemySpawner::TrySpawnFromGroup(
     if (Group.RemainingTorchbearers > 0)
         if (auto* Torchbearer = SpawnEnemy(Point, TorchbearerClass))
         {
-            RegisterSpawnedEnemy(Torchbearer, Group.RemainingTorchbearers);
+            RegisterGroup(Torchbearer, Group.RemainingTorchbearers);
             return true;
         }
 
