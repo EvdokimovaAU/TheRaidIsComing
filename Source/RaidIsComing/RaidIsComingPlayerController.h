@@ -114,6 +114,18 @@ private:
     void CloseLightMenu();
 
     bool bIntroTrainingShown = false;
+    bool bSwitchTrainingShown = false;
+    UPROPERTY(Transient)
+    TObjectPtr<class UUserWidget> SwitchTraining;
+    UPROPERTY(Transient)
+    TObjectPtr<class URICSwitchHintWidget> SwitchHint;
+    void ShowSwitchTraining();
+    void HideSwitchTraining();
+    void PlaySwitchArrowAnimation(const FString& Name);
+    bool bSwitchDismissing = false;
+    bool bSwitchKeyPlaying = false;
+    UFUNCTION()
+    void FinishSwitchTraining();
     UPROPERTY(Transient)
     TObjectPtr<class UUserWidget> IntroTraining;
     void HandleTrainingWidgetAdded(class UWidget* Widget, class ULocalPlayer* WidgetPlayer);

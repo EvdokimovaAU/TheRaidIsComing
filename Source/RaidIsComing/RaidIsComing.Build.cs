@@ -11,6 +11,7 @@ public class RaidIsComing : ModuleRules
         if (Target.bBuildEditor)
         {
             PrivateDependencyModuleNames.Add("UnrealEd"); // Editor automation tests.
+            PrivateDependencyModuleNames.AddRange(new string[] { "UMGEditor", "MovieScene", "MovieSceneTracks", "KismetCompiler", "AssetRegistry" });
         }
 
         PublicDependencyModuleNames.AddRange(new string[] {

@@ -18,11 +18,16 @@
 #include "UI/RICBuildMenuWidget.h"
 #include "UI/RICStartAttackButton.h"
 #include "UI/RICOverheadHealthBar.h"
+#include "UI/RICSwitchHintWidget.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/GameViewportSubsystem.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
+#include "Blueprint/WidgetBlueprintGeneratedClass.h"
+#include "Animation/WidgetAnimation.h"
 #include "Components/PanelWidget.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
@@ -288,6 +293,22 @@ void ARaidIsComingPlayerController::HandleTrainingWidgetAdded(UWidget* Widget, U
         (WidgetPlayer && WidgetPlayer != GetLocalPlayer()) ||
         Training->GetClass()->GetPathName() != TEXT("/Game/UI/WBP_Training.WBP_Training_C")) return;
 
+    if (UGameplayStatics::GetCurrentLevelName(this) != TEXT("Level_1"))
+    {
+        if (Training == SwitchTraining) return;
+        Training->SetVisibility(ESlateVisibility::Collapsed);
+        GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(Training, &UUserWidget::RemoveFromParent));
+        return;
+    }
+
+    // The shared blueprint contains the switch arrows for Level_2.
+    // Keep them hidden in every Level_1 instance, including the night hint.
+    for (const FName ArrowName : { FName(TEXT("LeftArrow")), FName(TEXT("RightArrow")) })
+    {
+        if (UWidget* Arrow = Training->GetWidgetFromName(ArrowName))
+            Arrow->SetVisibility(ESlateVisibility::Collapsed);
+    }
+
     if (Training == IntroTraining) return;
     if (!bIntroTrainingShown)
     {
@@ -297,6 +318,94 @@ void ARaidIsComingPlayerController::HandleTrainingWidgetAdded(UWidget* Widget, U
     }
     Training->SetVisibility(ESlateVisibility::Collapsed);
     GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(Training, &UUserWidget::RemoveFromParent));
+}
+
+void ARaidIsComingPlayerController::ShowSwitchTraining()
+{
+    if (bSwitchTrainingShown || UGameplayStatics::GetCurrentLevelName(this) != TEXT("Level_2")) return;
+    bSwitchTrainingShown = true;
+    UClass* Class = LoadClass<UUserWidget>(nullptr, TEXT("/Game/UI/WBP_Training.WBP_Training_C"));
+    if (!Class) return;
+    SwitchTraining = CreateWidget<UUserWidget>(this, Class);
+    if (!SwitchTraining || !SwitchTraining->WidgetTree) return;
+    SwitchHint = CreateWidget<URICSwitchHintWidget>(this, URICSwitchHintWidget::StaticClass());
+    if (!SwitchHint) return;
+    UWidgetTree* Tree = SwitchTraining->WidgetTree;
+    UWidget* Left = Tree->FindWidget(TEXT("LeftArrow"));
+    UWidget* Right = Tree->FindWidget(TEXT("RightArrow"));
+    if (!Left || !Right) return;
+    SwitchHint->BuildHint();
+    TArray<UWidget*> Widgets;
+    Tree->GetAllWidgets(Widgets);
+    for (UWidget* Widget : Widgets)
+    {
+        if (Widget != Left && Widget != Right && !Widget->IsA<UPanelWidget>())
+            Widget->SetVisibility(ESlateVisibility::Collapsed);
+    }
+    UWidget* Original = Tree->RootWidget;
+    auto* Overlay = Tree->ConstructWidget<UOverlay>();
+    Overlay->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    Tree->RootWidget = Overlay;
+    if (Original)
+    {
+        Original->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+        if (UOverlaySlot* OriginalSlot = Overlay->AddChildToOverlay(Original))
+        {
+            OriginalSlot->SetHorizontalAlignment(HAlign_Fill);
+            OriginalSlot->SetVerticalAlignment(VAlign_Fill);
+        }
+    }
+    auto* Slot = Overlay->AddChildToOverlay(SwitchHint);
+    Slot->SetHorizontalAlignment(HAlign_Fill);
+    Slot->SetVerticalAlignment(VAlign_Fill);
+    SwitchHint->OnFinished.AddUniqueDynamic(this, &ThisClass::FinishSwitchTraining);
+    SwitchTraining->AddToViewport(20);
+    SwitchTraining->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    PlaySwitchArrowAnimation(TEXT("OnLeftArrow"));
+    PlaySwitchArrowAnimation(TEXT("OnRightArrow"));
+}
+
+void ARaidIsComingPlayerController::PlaySwitchArrowAnimation(const FString& Name)
+{
+    if (!SwitchTraining) return;
+    const auto* Class = Cast<UWidgetBlueprintGeneratedClass>(SwitchTraining->GetClass());
+    if (!Class) return;
+    for (UWidgetAnimation* Animation : Class->Animations)
+    {
+        if (Animation && Animation->GetFName() == FName(*Name))
+        {
+            SwitchTraining->PlayAnimation(Animation);
+            return;
+        }
+    }
+}
+
+void ARaidIsComingPlayerController::HideSwitchTraining()
+{
+    if (!SwitchHint || bSwitchDismissing) return;
+    bSwitchDismissing = true;
+    auto Dismiss = [this]()
+    {
+        PlaySwitchArrowAnimation(TEXT("OffLeftArrow"));
+        PlaySwitchArrowAnimation(TEXT("OffRightArrow"));
+        if (SwitchHint) SwitchHint->Dismiss();
+    };
+    if (bSwitchKeyPlaying)
+        GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this, Dismiss]()
+        {
+            FTimerHandle Handle;
+            GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, Dismiss), 0.18f, false);
+        }));
+    else Dismiss();
+}
+
+void ARaidIsComingPlayerController::FinishSwitchTraining()
+{
+    if (SwitchTraining) SwitchTraining->RemoveFromParent();
+    SwitchTraining = nullptr;
+    SwitchHint = nullptr;
+    bSwitchDismissing = false;
+    bSwitchKeyPlaying = false;
 }
 
 void ARaidIsComingPlayerController::FinishIntroTraining(int32)
@@ -368,8 +477,17 @@ bool ARaidIsComingPlayerController::InputKey(const FInputKeyEventArgs& Params)
         }
         return true;
     }
-    if (Params.Event == IE_Pressed && IsLocalPlayerController() && !IsPaused() && HandleLightKey(Params.Key))
-        return true;
+    if (Params.Event == IE_Pressed && IsLocalPlayerController() && !IsPaused())
+    {
+        const bool bArrow = Params.Key == EKeys::Left || Params.Key == EKeys::Right;
+        if (bArrow && SwitchHint)
+        {
+            bSwitchKeyPlaying = true;
+            PlaySwitchArrowAnimation(Params.Key == EKeys::Right ? TEXT("ClickRightArrow") : TEXT("ClickLeftArrow"));
+            HideSwitchTraining();
+        }
+        if (HandleLightKey(Params.Key)) return true;
+    }
     return Super::InputKey(Params);
 }
 
@@ -1117,6 +1235,7 @@ void ARaidIsComingPlayerController::OpenLightMenu(ASearchlightZone* Zone)
             {
                 RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::Click);
                 SelectLight(SelectedSite);
+                ShowSwitchTraining();
             }
             else
             {
@@ -1185,6 +1304,7 @@ void ARaidIsComingPlayerController::CloseLightMenu()
 void ARaidIsComingPlayerController::SelectLight(ASearchlightZone* Zone)
 {
     if (!IsValid(Zone) || !IsValid(Zone->Light)) return;
+    if (ActiveLightNumber != Zone->Number) HideSwitchTraining();
     CancelBuildingPreview();
     ActiveLightNumber = Zone->Number;
     for (TActorIterator<ASearchlightZone> It(GetWorld()); It; ++It)
