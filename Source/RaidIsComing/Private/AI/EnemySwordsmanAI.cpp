@@ -148,6 +148,7 @@ bool AEnemySwordsmanAI::TryAssignEscortMage(AActor* Mage)
         return false;
     }
 
+    ResetMarchSpacing();
     EscortMage = Mage;
     if (!GetWorldTimerManager().IsTimerActive(MageWaitingTimer))
     {
@@ -405,6 +406,61 @@ void AEnemySwordsmanAI::ClearEscortSpeedLimit(
 
 // MOVEMENT
 
+void AEnemySwordsmanAI::ResetMarchSpacing()
+{
+    if (!bMarchSpeedLimited) return;
+    GetCharacterMovement()->MaxWalkSpeed = MovementSpeed;
+    bMarchSpeedLimited = false;
+}
+
+void AEnemySwordsmanAI::UpdateMarchSpacing()
+{
+    const auto* EnemyController = Cast<AAIController>(GetController());
+    if (!IsAlive() || HasEscortMage() || !SpeedLimitOwner.IsExplicitlyNull() || IsWaitingForMage() ||
+        bApproachingWall || bAttackingWall || bAttackingCapitol || !EnemyController ||
+        EnemyController->GetMoveStatus() != EPathFollowingStatus::Moving)
+    {
+        ResetMarchSpacing();
+        return;
+    }
+
+    const FVector Forward = EnemyController->GetPathFollowingComponent()->GetCurrentDirection().GetSafeNormal2D();
+    const float Radius = GetCapsuleComponent()->GetScaledCapsuleRadius();
+    const FVector Position = GetActorLocation();
+    constexpr float ReactionTime = 0.55f;
+    TArray<FOverlapResult> Nearby;
+    GetWorld()->OverlapMultiByObjectType(Nearby, Position, FQuat::Identity,
+        FCollisionObjectQueryParams(ECC_Pawn),
+        FCollisionShape::MakeSphere(3.f * Radius + MovementSpeed * ReactionTime),
+        FCollisionQueryParams(SCENE_QUERY_STAT(SwordsmanMarchSpacing), false, this));
+
+    float Speed = MovementSpeed;
+    for (const FOverlapResult& Hit : Nearby)
+    {
+        const auto* Other = Cast<AEnemySwordsmanAI>(Hit.GetActor());
+        if (!IsValid(Other) || !Other->IsAlive()) continue;
+
+        const FVector Offset = Other->GetActorLocation() - Position;
+        const float Ahead = FVector::DotProduct(Offset, Forward);
+        const float CombinedRadius = Radius + Other->GetCapsuleComponent()->GetScaledCapsuleRadius();
+        const float OtherSpeed = FVector::DotProduct(Other->GetVelocity(), Forward);
+        if (Ahead <= 0.f || OtherSpeed < -KINDA_SMALL_NUMBER ||
+            FVector::DistSquared2D(Offset, Ahead * Forward) >= FMath::Square(CombinedRadius) ||
+            FMath::Abs(Offset.Z) >= GetCapsuleComponent()->GetScaledCapsuleHalfHeight()) continue;
+
+        const float Spacing = CombinedRadius + 20.f;
+        const float FollowSpeed = OtherSpeed + (Ahead - Spacing) / ReactionTime;
+        Speed = FMath::Min(Speed, FMath::Max(0.2f * MovementSpeed, FollowSpeed));
+    }
+
+    if (Speed < MovementSpeed)
+    {
+        GetCharacterMovement()->MaxWalkSpeed = Speed;
+        bMarchSpeedLimited = true;
+    }
+    else ResetMarchSpacing();
+}
+
 void AEnemySwordsmanAI::MoveToTarget()
 {
     if (IsEscortMovementControlled()) return;
@@ -490,6 +546,7 @@ void AEnemySwordsmanAI::CheckWallAhead()
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(RIC_SwordsmanCheckWallAhead);
 
+    UpdateMarchSpacing();
     if (FVector::Dist2D(GetActorLocation(), RejectedFromPosition) > 100.f)
         OnCombatNavigationChanged(nullptr);
     const float Now = GetWorld()->GetTimeSeconds();
@@ -667,7 +724,7 @@ void AEnemySwordsmanAI::OnObstacleDetected(
         bool* Decision = WallAttackDecisions.Find(Wall);
         if (!Decision)
         {
-            constexpr float AttackProbability = 0.70f;
+            constexpr float AttackProbability = 0.50f;
             Decision = &WallAttackDecisions.Add(Wall, FMath::FRand() < AttackProbability);
             UE_LOG(LogTemp, Log, TEXT("[Swordsman] %s chose to %s %s"), *GetName(),
                 *Decision ? TEXT("attack") : TEXT("bypass"), *GetNameSafe(Wall));
@@ -738,6 +795,7 @@ void AEnemySwordsmanAI::StartWallAttack(AActor* Wall)
     // In an escort this is only a proposal. The mage commands every approach.
     if (HasEscortMage()) return;
 
+    ResetMarchSpacing();
     bApproachingWall = true;
     UpdateWallApproach();
 }
@@ -968,6 +1026,7 @@ void AEnemySwordsmanAI::StartCapitolAttack()
     }
 
 
+    ResetMarchSpacing();
     bAttackingCapitol = true;
     UE_LOG(LogTemp, Log, TEXT("[Swordsman] %s started Capitol attack"), *GetName());
     StopMovement();

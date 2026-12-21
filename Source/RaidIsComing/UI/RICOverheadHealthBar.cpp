@@ -36,7 +36,6 @@ void URICOverheadHealthBar::Attach(AActor* Owner, FVector WorldAnchor, FIntPoint
 
     auto* Bar = NewObject<URICOverheadHealthBar>(Owner);
     Bar->Health = Health;
-    Bar->bVisibleInLayout = bFriendly;
     Owner->AddInstanceComponent(Bar);
     Bar->SetupAttachment(Owner->GetRootComponent());
     Bar->SetRelativeLocation(Owner->GetActorTransform().InverseTransformPosition(WorldAnchor));
@@ -45,9 +44,9 @@ void URICOverheadHealthBar::Attach(AActor* Owner, FVector WorldAnchor, FIntPoint
     const float HorizontalPivot = bFriendly ? 0.5f : Size.X * 0.5f / (Size.X + LabelWidth);
     Bar->SetPivot(FVector2D(HorizontalPivot, bBarrier ? 2.1f : 1.f));
     TSharedRef<SWidget> HealthWidget =
-        SNew(SHorizontalBox).Visibility_Lambda([Bar, Health]()
+        SNew(SHorizontalBox).Visibility_Lambda([Health]()
         {
-            return Bar->bVisibleInLayout && Health.Get().X > 0.0
+            return Health.Get().X > 0.0
                 ? EVisibility::HitTestInvisible : EVisibility::Hidden;
         })
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -94,23 +93,28 @@ void URICOverheadHealthBar::Attach(AActor* Owner, FVector WorldAnchor, FIntPoint
     Bar->RegisterComponent();
 }
 
+FVector2D URICOverheadHealthBar::ModifyProjectedLocalPosition(
+    const FGeometry& ViewportGeometry, const FVector2D& LocalPosition)
+{
+    return LocalPosition + FVector2D(0.0, LayoutOffsetY);
+}
+
 void URICOverheadHealthBar::UpdateLayout(APlayerController& Controller)
 {
     struct FProjectedBar
     {
         URICOverheadHealthBar* Bar;
         FBox2D Bounds;
-        double CursorDistanceSquared;
     };
     TArray<FProjectedBar, TInlineAllocator<32>> Bars;
-    const FVector2D Cursor = UWidgetLayoutLibrary::GetMousePositionOnViewport(&Controller);
+    const FVector2D ViewSize = UWidgetLayoutLibrary::GetPlayerScreenWidgetGeometry(&Controller).GetLocalSize();
 
     for (TActorIterator<AEnemyAI> It(Controller.GetWorld()); It; ++It)
     {
         TInlineComponentArray<URICOverheadHealthBar*, 2> Components(*It);
         for (URICOverheadHealthBar* Bar : Components)
         {
-            Bar->bVisibleInLayout = false;
+            Bar->LayoutOffsetY = 0.0;
             FVector2D Anchor;
             if (Bar->Health.Get().X <= 0.0 ||
                 !UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(
@@ -121,26 +125,42 @@ void URICOverheadHealthBar::UpdateLayout(APlayerController& Controller)
             const FVector2D TopLeft = Anchor - Size * Bar->GetPivot();
             constexpr double Padding = 3.0;
             const FBox2D Bounds(TopLeft - FVector2D(Padding), TopLeft + Size + FVector2D(Padding));
-            Bars.Add({Bar, Bounds, FVector2D::DistSquared(Cursor, Anchor)});
+            if (Bounds.Intersect(FBox2D(FVector2D::ZeroVector, ViewSize)))
+                Bars.Add({Bar, Bounds});
         }
     }
 
-    // When enemies bunch up, moving the cursor lets the player inspect a specific one.
     Bars.Sort([](const FProjectedBar& A, const FProjectedBar& B)
     {
-        if (A.CursorDistanceSquared == B.CursorDistanceSquared)
+        if (A.Bounds.Min.Y == B.Bounds.Min.Y)
             return A.Bar->GetUniqueID() < B.Bar->GetUniqueID();
-        return A.CursorDistanceSquared < B.CursorDistanceSquared;
+        return A.Bounds.Min.Y > B.Bounds.Min.Y;
     });
 
     TArray<FBox2D, TInlineAllocator<32>> VisibleBounds;
     for (const FProjectedBar& Entry : Bars)
     {
-        if (VisibleBounds.ContainsByPredicate([&Entry](const FBox2D& Other)
-            { return Other.Intersect(Entry.Bounds); }))
-            continue;
+        const double Height = Entry.Bounds.GetSize().Y;
+        const auto FindFreeBounds = [&](bool bUp)
+        {
+            FBox2D Bounds = Entry.Bounds;
+            while (const FBox2D* Other = VisibleBounds.FindByPredicate(
+                [&Bounds](const FBox2D& Placed) { return Placed.Intersect(Bounds); }))
+            {
+                const double Y = bUp ? Other->Min.Y - Height - 1.0 : Other->Max.Y + 1.0;
+                Bounds = Bounds.ShiftBy(FVector2D(0.0, Y - Bounds.Min.Y));
+            }
+            return Bounds;
+        };
 
-        Entry.Bar->bVisibleInLayout = true;
-        VisibleBounds.Add(Entry.Bounds);
+        FBox2D Bounds = FindFreeBounds(true);
+        if (Bounds.Min.Y < 0.0)
+        {
+            const FBox2D Below = FindFreeBounds(false);
+            if (Below.Max.Y <= ViewSize.Y)
+                Bounds = Below;
+        }
+        Entry.Bar->LayoutOffsetY = Bounds.Min.Y - Entry.Bounds.Min.Y;
+        VisibleBounds.Add(Bounds);
     }
 }

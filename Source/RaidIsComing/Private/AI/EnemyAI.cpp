@@ -56,8 +56,11 @@ void AEnemyAI::BeginPlay()
     // Initialize health from the level-specific maximum.
     ApplyEnemyBalance();
     CurrentHP = MaxHP;
-    const FVector Anchor = GetActorLocation() +
-        FVector::UpVector * (GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 15.f);
+    FVector Anchor = GetActorLocation();
+    const USkeletalMeshComponent* EnemyMesh = GetMesh();
+    Anchor.Z = EnemyMesh && EnemyMesh->GetSkeletalMeshAsset() && EnemyMesh->Bounds.BoxExtent.Z > 0.f
+        ? EnemyMesh->Bounds.GetBox().Max.Z + 4.f
+        : Anchor.Z + GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 4.f;
     URICOverheadHealthBar::Attach(this, Anchor, FIntPoint(80, 11),
         TAttribute<FVector2D>::CreateWeakLambda(this, [this]()
         {

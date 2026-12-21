@@ -852,11 +852,7 @@ bool URICConstructionComponent::TryPlacePreview()
             return RejectPlacement(NSLOCTEXT("Construction", "BarrierPassage", "Выберите свободный проход для преграды."));
         }
 
-        FTransform PlacementTransform;
-        if (!GetBarrierPreviewTransform(*Passage, PlacementTransform))
-        {
-            return RejectPlacement(NSLOCTEXT("Construction", "BarrierFit", "Преграда не помещается в выбранном проходе."));
-        }
+        const FTransform PlacementTransform = PreviewActor->GetActorTransform();
 
         const auto* PreviewMesh = PreviewActor->GetStaticMeshComponent();
         if (IsBarrierOccupied(*World, *PreviewMesh, PlacementTransform))
@@ -942,12 +938,6 @@ bool URICConstructionComponent::TryPlacePreview()
             UE_LOG(LogTemp, Warning,
                 TEXT("Barrier rejected: spawned mesh does not fit or overlaps another building."));
             return RejectPlacement(NSLOCTEXT("Construction", "BarrierFit", "Преграда не помещается в выбранном проходе."));
-        }
-
-        if (IsBarrierOccupied(*World, *Mesh, Mesh->GetComponentTransform()))
-        {
-            Barrier->Destroy();
-            return RejectPlacement(NSLOCTEXT("Construction", "BarrierOccupied", "Проход занят врагом. Дождитесь, пока он освободится."));
         }
 
         // Сначала закрепляем преграду за проходом, затем оплачиваем.
@@ -1290,20 +1280,18 @@ void URICConstructionComponent::UpdateBarrierPreviewPosition()
         && FMath::Abs(RayDirection.Z) > 0.000001;
 
     double BestDistanceSquared = 1.e30;
-    FTransform BestTransform = FTransform::Identity;
+    ARICPassage* CandidatePassage = nullptr;
 
     for (TActorIterator<ARICPassage> It(World); It; ++It)
     {
         ARICPassage* Passage = *It;
-
-        FTransform CandidateTransform;
-        const bool bAvailable =
+        const bool bEligible =
             (PreviewHighlightTarget.IsExplicitlyNull() || PreviewHighlightTarget.Get() == Passage)
-            && GetBarrierPreviewTransform(*Passage, CandidateTransform);
+            && Passage->IsOpen();
 
-        Passage->SetHighlighted(bAvailable);
+        Passage->SetHighlighted(bEligible);
 
-        if (!bAvailable || !bHasMouseRay)
+        if (!bEligible || !bHasMouseRay)
         {
             continue;
         }
@@ -1338,18 +1326,20 @@ void URICConstructionComponent::UpdateBarrierPreviewPosition()
         if (DistanceSquared < BestDistanceSquared)
         {
             BestDistanceSquared = DistanceSquared;
-            BestTransform = CandidateTransform;
-            SelectedPassage = Passage;
-            bHasValidZonePosition = true;
+            CandidatePassage = Passage;
         }
     }
 
-    PreviewActor->SetActorHiddenInGame(!bHasValidZonePosition);
-
-    if (bHasValidZonePosition)
+    FTransform PlacementTransform;
+    if (IsValid(CandidatePassage)
+        && GetBarrierPreviewTransform(*CandidatePassage, PlacementTransform))
     {
-        PreviewActor->SetActorTransform(BestTransform);
+        SelectedPassage = CandidatePassage;
+        bHasValidZonePosition = true;
+        PreviewActor->SetActorTransform(PlacementTransform);
     }
+
+    PreviewActor->SetActorHiddenInGame(!bHasValidZonePosition);
 }
 void URICConstructionComponent::HidePassageHighlights()
 {

@@ -95,17 +95,13 @@ void ARaidIsComingPlayerController::OpenPauseMenu(FText Title, bool bCanResume)
     }
 
     TSharedRef<SVerticalBox> Items = SNew(SVerticalBox);
-    Items->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(0, 0, 0, 16)
-    [
-        SNew(STextBlock)
-        .Text(Title.IsEmpty() ? NSLOCTEXT("Pause", "Title", "Пауза") : Title)
-        .AutoWrapText(true)
-    ];
     auto AddButton = [this, &Items](FText Label, FOnClicked Action)
     {
         Items->AddSlot().AutoHeight().Padding(0, 4)
         [
-            SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(16, 8))
+            SNew(SButton)
+            .ButtonStyle(&FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("NoBorder"))
+            .HAlign(HAlign_Center).ContentPadding(FMargin(16, 8))
             .Text(Label).OnClicked(FOnClicked::CreateWeakLambda(this, [this, Action]()
             {
                 RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::Click);
@@ -132,14 +128,11 @@ void ARaidIsComingPlayerController::OpenPauseMenu(FText Title, bool bCanResume)
     }));
 
     TSharedRef<SPausePanel> Panel = SNew(SPausePanel)
-        .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-        .BorderBackgroundColor(FLinearColor(0, 0, 0, 0.55f))
+        .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
+        .BorderBackgroundColor(FLinearColor::Transparent)
         .HAlign(HAlign_Center).VAlign(VAlign_Center)
         [
-            SNew(SBorder).Padding(24)
-            [
-                SNew(SBox).WidthOverride(260)[Items]
-            ]
+            SNew(SBox).WidthOverride(260)[Items]
         ];
     if (bCanResume)
         Panel->Resume.BindUObject(this, &ThisClass::ResumeFromPause);
@@ -517,6 +510,12 @@ void ARaidIsComingPlayerController::SetupInputComponent()
             this,
             &ARaidIsComingPlayerController::OnMouseInputStarted
         ).bConsumeInput = false;
+        InputComponent->BindKey(
+            EKeys::LeftMouseButton,
+            IE_Released,
+            this,
+            &ARaidIsComingPlayerController::OnSetDestinationReleased
+        ).bConsumeInput = false;
     }
 
     // Контекст ввода для обычного движения.
@@ -699,7 +698,7 @@ void ARaidIsComingPlayerController::OnMouseInputStarted()
     }
     else
     {
-        OnConstructionClick();
+        OnInputStarted();
     }
 }
 

@@ -84,6 +84,8 @@ public:
 
     UFUNCTION(BlueprintCallable, Category = "AI|Capitol")
     void CheckCapitolDistance();
+    void UpdateMarchSpacing();
+    void ResetMarchSpacing();
 
     UFUNCTION(BlueprintCallable, Category = "AI|Capitol")
     void StartCapitolAttack();
@@ -199,6 +201,7 @@ private:
 
     // Mage currently controlling the speed.
     TWeakObjectPtr<AActor> SpeedLimitOwner;
+    bool bMarchSpeedLimited = false;
 
     // Original speed before escort adjustment.
     float OriginalWalkSpeed = 0.0f;

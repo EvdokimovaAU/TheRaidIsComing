@@ -16,8 +16,11 @@ public:
     static void UpdateLayout(APlayerController& Controller);
 
 private:
+    FVector2D ModifyProjectedLocalPosition(const FGeometry& ViewportGeometry,
+        const FVector2D& LocalPosition) override;
+
     TAttribute<FVector2D> Health;
-    bool bVisibleInLayout = false;
+    double LayoutOffsetY = 0.0;
     TOptional<FIntPoint> CachedDisplayedHP;
     FText CachedHealthText;
 
