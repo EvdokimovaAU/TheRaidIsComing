@@ -1,5 +1,9 @@
 #include "UI/RICOverheadHealthBar.h"
+#include "AI/EnemyAI.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "EngineUtils.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/PlayerController.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/SOverlay.h"
@@ -31,6 +35,8 @@ void URICOverheadHealthBar::Attach(AActor* Owner, FVector WorldAnchor, FIntPoint
     }
 
     auto* Bar = NewObject<URICOverheadHealthBar>(Owner);
+    Bar->Health = Health;
+    Bar->bVisibleInLayout = bFriendly;
     Owner->AddInstanceComponent(Bar);
     Bar->SetupAttachment(Owner->GetRootComponent());
     Bar->SetRelativeLocation(Owner->GetActorTransform().InverseTransformPosition(WorldAnchor));
@@ -39,9 +45,10 @@ void URICOverheadHealthBar::Attach(AActor* Owner, FVector WorldAnchor, FIntPoint
     const float HorizontalPivot = bFriendly ? 0.5f : Size.X * 0.5f / (Size.X + LabelWidth);
     Bar->SetPivot(FVector2D(HorizontalPivot, bBarrier ? 2.1f : 1.f));
     TSharedRef<SWidget> HealthWidget =
-        SNew(SHorizontalBox).Visibility_Lambda([Health]()
+        SNew(SHorizontalBox).Visibility_Lambda([Bar, Health]()
         {
-            return Health.Get().X > 0.0 ? EVisibility::HitTestInvisible : EVisibility::Hidden;
+            return Bar->bVisibleInLayout && Health.Get().X > 0.0
+                ? EVisibility::HitTestInvisible : EVisibility::Hidden;
         })
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
         [
@@ -85,4 +92,55 @@ void URICOverheadHealthBar::Attach(AActor* Owner, FVector WorldAnchor, FIntPoint
 
     Bar->SetSlateWidget(HealthWidget);
     Bar->RegisterComponent();
+}
+
+void URICOverheadHealthBar::UpdateLayout(APlayerController& Controller)
+{
+    struct FProjectedBar
+    {
+        URICOverheadHealthBar* Bar;
+        FBox2D Bounds;
+        double CursorDistanceSquared;
+    };
+    TArray<FProjectedBar, TInlineAllocator<32>> Bars;
+    const FVector2D Cursor = UWidgetLayoutLibrary::GetMousePositionOnViewport(&Controller);
+
+    for (TActorIterator<AEnemyAI> It(Controller.GetWorld()); It; ++It)
+    {
+        TInlineComponentArray<URICOverheadHealthBar*, 2> Components(*It);
+        for (URICOverheadHealthBar* Bar : Components)
+        {
+            Bar->bVisibleInLayout = false;
+            FVector2D Anchor;
+            if (Bar->Health.Get().X <= 0.0 ||
+                !UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(
+                    &Controller, Bar->GetComponentLocation(), Anchor, true))
+                continue;
+
+            const FVector2D Size(Bar->GetDrawSize());
+            const FVector2D TopLeft = Anchor - Size * Bar->GetPivot();
+            constexpr double Padding = 3.0;
+            const FBox2D Bounds(TopLeft - FVector2D(Padding), TopLeft + Size + FVector2D(Padding));
+            Bars.Add({Bar, Bounds, FVector2D::DistSquared(Cursor, Anchor)});
+        }
+    }
+
+    // When enemies bunch up, moving the cursor lets the player inspect a specific one.
+    Bars.Sort([](const FProjectedBar& A, const FProjectedBar& B)
+    {
+        if (A.CursorDistanceSquared == B.CursorDistanceSquared)
+            return A.Bar->GetUniqueID() < B.Bar->GetUniqueID();
+        return A.CursorDistanceSquared < B.CursorDistanceSquared;
+    });
+
+    TArray<FBox2D, TInlineAllocator<32>> VisibleBounds;
+    for (const FProjectedBar& Entry : Bars)
+    {
+        if (VisibleBounds.ContainsByPredicate([&Entry](const FBox2D& Other)
+            { return Other.Intersect(Entry.Bounds); }))
+            continue;
+
+        Entry.Bar->bVisibleInLayout = true;
+        VisibleBounds.Add(Entry.Bounds);
+    }
 }

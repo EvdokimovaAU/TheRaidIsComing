@@ -24,6 +24,9 @@ protected:
     virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
 
 private:
+    bool bArcherAvailable = false;
+    bool bMageAvailable = false;
+
     UPROPERTY(meta = (BindWidget))
     TObjectPtr<UButton> Button_ArcherTower;
     UPROPERTY(meta = (BindWidget))

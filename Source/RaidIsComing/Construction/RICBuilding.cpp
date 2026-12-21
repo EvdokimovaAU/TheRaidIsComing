@@ -1,7 +1,7 @@
 
 #include "RICBuilding.h"
-#include "RICSoundEffects.h"
 #include "UI/RICOverheadHealthBar.h"
+#include "RICSoundEffects.h"
 
 #include "AI/GameBalanceManager.h"
 #include "Components/StaticMeshComponent.h"
@@ -141,6 +141,7 @@ void ARICBuilding::BeginPlay()
                 return FVector2D(CurrentHP, MaxHP);
             }), true);
     }
+
     UE_LOG(
         LogRICBuilding,
         Log,

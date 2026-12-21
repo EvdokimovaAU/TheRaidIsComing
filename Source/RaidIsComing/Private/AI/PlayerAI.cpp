@@ -88,7 +88,9 @@ AEnemyAI* APlayerAI::SelectTarget(
 
 void APlayerAI::ConsiderTarget(AEnemyAI* Enemy, AEnemyAI*& BestTarget) const
 {
-    if (!CanTargetEnemy(Enemy)) return;
+    if (!CanTargetEnemy(Enemy) ||
+        FVector::DistSquared(GetActorLocation(), Enemy->GetActorLocation()) > FMath::Square(AttackRange))
+        return;
 
     if (!BestTarget || Enemy->RouteProgress > BestTarget->RouteProgress
         || (FMath::IsNearlyEqual(Enemy->RouteProgress, BestTarget->RouteProgress)

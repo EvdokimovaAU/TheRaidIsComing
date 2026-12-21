@@ -13,8 +13,11 @@ public:
 
     static void Attach(AActor* Owner, FVector WorldAnchor, FIntPoint Size,
         TAttribute<FVector2D> Health, bool bFriendly, bool bBarrier = false);
+    static void UpdateLayout(APlayerController& Controller);
 
 private:
+    TAttribute<FVector2D> Health;
+    bool bVisibleInLayout = false;
     TOptional<FIntPoint> CachedDisplayedHP;
     FText CachedHealthText;
 

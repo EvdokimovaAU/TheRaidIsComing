@@ -16,6 +16,7 @@
 #include "Construction/RICBuilding.h"
 #include "UI/RICBuildMenuWidget.h"
 #include "UI/RICStartAttackButton.h"
+#include "UI/RICOverheadHealthBar.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/GameViewportSubsystem.h"
 #include "Blueprint/UserWidget.h"
@@ -78,7 +79,7 @@ public:
 };
 }
 
-void ARaidIsComingPlayerController::OpenPauseMenu(FText Title)
+void ARaidIsComingPlayerController::OpenPauseMenu(FText Title, bool bCanResume)
 {
     UGameViewportClient* Viewport = GetWorld()->GetGameViewport();
     if (!Viewport || PauseMenu.IsValid() || IsPaused() ||
@@ -134,7 +135,8 @@ void ARaidIsComingPlayerController::OpenPauseMenu(FText Title)
                 SNew(SBox).WidthOverride(260)[Items]
             ]
         ];
-    Panel->Resume.BindUObject(this, &ThisClass::ResumeFromPause);
+    if (bCanResume)
+        Panel->Resume.BindUObject(this, &ThisClass::ResumeFromPause);
     PauseMenu = Panel;
     Viewport->AddViewportWidgetContent(Panel, 10000);
     FInputModeUIOnly Mode;
@@ -226,6 +228,8 @@ void ARaidIsComingPlayerController::BeginPlay()
         for (TActorIterator<AWaveManager> It(GetWorld()); It; ++It)
         {
             It->OnWaveStarted.AddUniqueDynamic(this, &ThisClass::FinishIntroTraining);
+            if (!CombatUIUpdateTimer.IsValid() && GetWorld()->GetGameViewport())
+                GetWorldTimerManager().SetTimer(CombatUIUpdateTimer, this, &ThisClass::UpdateCombatUI, 0.05f, true);
         }
         if (UGameplayStatics::GetCurrentLevelName(this) == TEXT("Level_1"))
         {
@@ -346,11 +350,6 @@ void ARaidIsComingPlayerController::OnConstructionClick()
             bBarrierPreview = false;
             ConstructionComponent->SetPreviewHighlightTarget(nullptr);
         }
-        else
-        {
-            RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::Error);
-        }
-
         return;
     }
     OpenBuildMenu();
@@ -801,7 +800,7 @@ void ARaidIsComingPlayerController::RegisterStartAttackButton(URICStartAttackBut
     }
 
     if (!Manager || Manager->LevelPhase != ERICLevelPhase::Preparation ||
-        Manager->GetTotalWaves() == 0)
+        Manager->WaveState == EWaveState::Failed)
     {
         Button->SetVisibility(ESlateVisibility::Collapsed);
         return;
@@ -877,18 +876,12 @@ void ARaidIsComingPlayerController::OpenBuildMenu()
 {
     if (!BuildMenuWidgetClass)
     {
-        HandlePlacementRejected(NSLOCTEXT("Construction", "MissingMenu", "Assign WBP_BuildMenu in PlayerController Class Defaults."));
+        HandlePlacementRejected(NSLOCTEXT("Construction", "MissingMenu", "Меню строительства недоступно."));
         return;
     }
     FVector GroundPosition;
     if (!ConstructionComponent->FreezePreview(GroundPosition)) return;
-    const bool bCanBuildArcher = ConstructionComponent->CanPlaceAt(ArcherTowerClass, GroundPosition);
-    const bool bCanBuildMage = ConstructionComponent->CanPlaceAt(MageTowerClass, GroundPosition);
-    if (!bCanBuildArcher && !bCanBuildMage)
-    {
-        CancelBuildingPreview();
-        return;
-    }
+    RemovePlacementNotice();
     PendingBuildPosition = GroundPosition;
     BuildMenuWidget = CreateWidget<URICBuildMenuWidget>(this, BuildMenuWidgetClass);
     if (!BuildMenuWidget)
@@ -902,10 +895,27 @@ void ARaidIsComingPlayerController::OpenBuildMenu()
     BuildMenuWidget->OnCancelled.AddUniqueDynamic(this, &ThisClass::HandleMenuCancelled);
     BuildMenuWidget->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
     BuildMenuWidget->AddToViewport(10);
-    BuildMenuWidget->SetAvailableTowers(bCanBuildArcher, bCanBuildMage);
+    RefreshTowerAvailability();
     PositionBuildMenu();
     if (!BuildMenuWidget) return;
     SetGameplayInputMode(true);
+}
+
+void ARaidIsComingPlayerController::RefreshTowerAvailability()
+{
+    if (!BuildMenuWidget || !PendingBuildPosition.IsSet()) return;
+    const FVector Position = PendingBuildPosition.GetValue();
+    BuildMenuWidget->SetAvailableTowers(
+        ConstructionComponent->CanPlaceAt(ArcherTowerClass, Position),
+        ConstructionComponent->CanPlaceAt(MageTowerClass, Position));
+    MenuGold = MoneyComponent ? MoneyComponent->CurrentMoney : 0;
+}
+
+void ARaidIsComingPlayerController::UpdateCombatUI()
+{
+    if (BuildMenuWidget && MenuGold != (MoneyComponent ? MoneyComponent->CurrentMoney : 0))
+        RefreshTowerAvailability();
+    URICOverheadHealthBar::UpdateLayout(*this);
 }
 
 void ARaidIsComingPlayerController::PositionBuildMenu()
@@ -928,7 +938,28 @@ void ARaidIsComingPlayerController::PositionBuildMenu()
     const FVector2D ViewSize(Width / Scale, Height / Scale);
     FVector2D TopLeft = Point - FVector2D(VisibleSize.X * 0.5, VisibleSize.Y + 16.0);
     TopLeft.X = FMath::Clamp(TopLeft.X, 0.0, FMath::Max(0.0, ViewSize.X - VisibleSize.X));
-    TopLeft.Y = FMath::Clamp(TopLeft.Y, 0.0, FMath::Max(0.0, ViewSize.Y - VisibleSize.Y));
+    const double MaxY = FMath::Max(0.0, ViewSize.Y - VisibleSize.Y);
+    TopLeft.Y = FMath::Clamp(TopLeft.Y, 0.0, MaxY);
+    for (TActorIterator<ARICBuilding> It(GetWorld()); It; ++It)
+    {
+        if (It->BuildingType != ERICBuildingType::Capitol) continue;
+        const auto* HealthBar = It->FindComponentByClass<URICOverheadHealthBar>();
+        FVector2D Anchor;
+        if (HealthBar && UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(
+            this, HealthBar->GetComponentLocation(), Anchor, true))
+        {
+            const FVector2D BarSize(HealthBar->GetDrawSize());
+            const FVector2D BarTopLeft = Anchor - BarSize * HealthBar->GetPivot();
+            const FBox2D BarBounds(BarTopLeft, BarTopLeft + BarSize);
+            if (BarBounds.Intersect(FBox2D(TopLeft, TopLeft + VisibleSize)))
+            {
+                constexpr double Gap = 8.0;
+                const double Above = BarBounds.Min.Y - VisibleSize.Y - Gap;
+                TopLeft.Y = Above >= 0.0 ? Above : FMath::Min(BarBounds.Max.Y + Gap, MaxY);
+            }
+        }
+        break;
+    }
     BuildMenuWidget->SetAlignmentInViewport(FVector2D::ZeroVector);
     BuildMenuWidget->SetDesiredSizeInViewport(Size);
     BuildMenuWidget->SetPositionInViewport(TopLeft - Bounds.Min, false);
@@ -945,6 +976,7 @@ void ARaidIsComingPlayerController::CloseBuildMenu()
         SetGameplayInputMode(StartAttackButton.IsValid());
     }
     PendingBuildPosition.Reset();
+    MenuGold.Reset();
     bSuppressDestinationUntilRelease = true;
 }
 
@@ -952,10 +984,16 @@ void ARaidIsComingPlayerController::HandleTowerSelected(bool bMageTower)
 {
     if (!BuildMenuWidget || !PendingBuildPosition.IsSet() || bResolvingBuildMenu
         || !bConstructionModeActive || !ConstructionComponent) return;
-    TGuardValue<bool> ResolvingGuard(bResolvingBuildMenu, true);
+    const auto BuildingClass = bMageTower ? MageTowerClass : ArcherTowerClass;
     const FVector Position = PendingBuildPosition.GetValue();
+    if (!ConstructionComponent->CanPlaceAt(BuildingClass, Position))
+    {
+        RefreshTowerAvailability();
+        return;
+    }
+    TGuardValue<bool> ResolvingGuard(bResolvingBuildMenu, true);
     CloseBuildMenu();
-    ConstructionComponent->TryPlaceAt(bMageTower ? MageTowerClass : ArcherTowerClass, Position);
+    ConstructionComponent->TryPlaceAt(BuildingClass, Position);
     ConstructionComponent->CancelPreview();
     ConstructionComponent->SetPreviewHighlightTarget(nullptr);
     bConstructionModeActive = false;
@@ -971,11 +1009,42 @@ void ARaidIsComingPlayerController::HandleMenuCancelled()
 
 void ARaidIsComingPlayerController::HandlePlacementRejected(const FText& Reason)
 {
-    if (GEngine) GEngine->AddOnScreenDebugMessage(INDEX_NONE, 4.0f, FColor::Red, Reason.ToString());
+    auto* Viewport = GetWorld()->GetGameViewport();
+    if (!Viewport || !IsLocalPlayerController()) return;
+
+    RemovePlacementNotice();
+    PlacementNotice = SNew(SBorder)
+        .Visibility(EVisibility::HitTestInvisible)
+        .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
+        .HAlign(HAlign_Center).VAlign(VAlign_Bottom)
+        .Padding(FMargin(16, 0, 16, 72))
+        [
+            SNew(SBorder)
+            .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+            .BorderBackgroundColor(FLinearColor(0.035f, 0.025f, 0.018f, 0.96f))
+            .Padding(FMargin(16, 8))
+            [
+                SNew(STextBlock).Text(Reason).WrapTextAt(440.f)
+                .Font(FCoreStyle::GetDefaultFontStyle("Bold", 18)).ColorAndOpacity(FLinearColor::White)
+            ]
+        ];
+    Viewport->AddViewportWidgetContent(PlacementNotice.ToSharedRef(), 20);
+    GetWorldTimerManager().SetTimer(PlacementNoticeTimer, this, &ThisClass::RemovePlacementNotice, 4.f);
+}
+
+void ARaidIsComingPlayerController::RemovePlacementNotice()
+{
+    if (!PlacementNotice.IsValid()) return;
+    if (auto* Viewport = GetWorld()->GetGameViewport())
+        Viewport->RemoveViewportWidgetContent(PlacementNotice.ToSharedRef());
+    PlacementNotice.Reset();
 }
 
 void ARaidIsComingPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    GetWorldTimerManager().ClearTimer(CombatUIUpdateTimer);
+    GetWorldTimerManager().ClearTimer(PlacementNoticeTimer);
+    RemovePlacementNotice();
     if (UGameViewportSubsystem* Viewport = UGameViewportSubsystem::Get())
     {
         Viewport->OnWidgetAdded.RemoveAll(this);

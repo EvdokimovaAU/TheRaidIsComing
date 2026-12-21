@@ -160,6 +160,7 @@ protected:
     ) override;
 
 private:
+    void FailLevel(const FText& Reason);
     void StartNextWaveInternal();
     void CheckWaveCompletion();
 

@@ -20,8 +20,11 @@ void URICBuildMenuWidget::NativeOnInitialized()
 
 void URICBuildMenuWidget::SetAvailableTowers(bool bHasArcherTower, bool bHasMageTower)
 {
-    if (Button_ArcherTower) Button_ArcherTower->SetIsEnabled(bHasArcherTower);
-    if (Button_MageTower) Button_MageTower->SetIsEnabled(bHasMageTower);
+    bArcherAvailable = bHasArcherTower;
+    bMageAvailable = bHasMageTower;
+    // Keep both buttons hit-testable so clicks never reach the map.
+    if (Button_ArcherTower) Button_ArcherTower->SetRenderOpacity(bArcherAvailable ? 1.f : 0.45f);
+    if (Button_MageTower) Button_MageTower->SetRenderOpacity(bMageAvailable ? 1.f : 0.45f);
 }
 
 FBox2D URICBuildMenuWidget::GetMenuBounds(const FVector2D& LayoutSize) const
@@ -53,5 +56,12 @@ FReply URICBuildMenuWidget::NativeOnMouseButtonDown(const FGeometry& Geometry, c
     return Super::NativeOnMouseButtonDown(Geometry, Event);
 }
 
-void URICBuildMenuWidget::SelectArcher() { OnTowerSelected.Broadcast(false); }
-void URICBuildMenuWidget::SelectMage() { OnTowerSelected.Broadcast(true); }
+void URICBuildMenuWidget::SelectArcher()
+{
+    if (bArcherAvailable) OnTowerSelected.Broadcast(false);
+}
+
+void URICBuildMenuWidget::SelectMage()
+{
+    if (bMageAvailable) OnTowerSelected.Broadcast(true);
+}

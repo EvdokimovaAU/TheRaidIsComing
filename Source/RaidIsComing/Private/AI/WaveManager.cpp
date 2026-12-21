@@ -84,6 +84,8 @@ void AWaveManager::StartNextWaveInternal()
 
     if (NextIndex >= GetTotalWaves())
     {
+        if (NextIndex == 0)
+            FailLevel(NSLOCTEXT("Waves", "NoWaves", "На уровне не настроены волны. Выйдите в главное меню."));
         UE_LOG(LogTemp, Warning,
             TEXT("[WaveManager] No more waves"));
         return;
@@ -229,12 +231,16 @@ void AWaveManager::FailSpawning()
         return;
     }
 
+    FailLevel(NSLOCTEXT("Waves", "SpawnFailed", "Не удалось продолжить волну. Перезапустите уровень."));
+}
+
+void AWaveManager::FailLevel(const FText& Reason)
+{
     WaveState = EWaveState::Failed;
     GetWorldTimerManager().ClearTimer(NextWaveTimerHandle);
     if (auto* Controller = Cast<ARaidIsComingPlayerController>(GetWorld()->GetFirstPlayerController()))
     {
-        Controller->OpenPauseMenu(NSLOCTEXT("Waves", "SpawnFailed",
-            "Не удалось продолжить волну. Перезапустите уровень."));
+        Controller->OpenPauseMenu(Reason, false);
     }
 }
 

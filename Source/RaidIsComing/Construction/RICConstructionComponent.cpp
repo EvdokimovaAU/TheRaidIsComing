@@ -8,15 +8,31 @@
 #include "RICPlacementMath.h"
 #include "RICMoneyComponent.h"
 #include "RICPassage.h"
+#include "AI/EnemyAI.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "Engine/OverlapResult.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInterface.h"
 
 namespace
 {
+    bool IsBarrierOccupied(const UWorld& World, const UStaticMeshComponent& Mesh, const FTransform& Transform)
+    {
+        const FBoxSphereBounds Bounds = Mesh.CalcBounds(FTransform::Identity);
+        const FVector Extent = Bounds.BoxExtent * Transform.GetScale3D().GetAbs();
+        TArray<FOverlapResult> Hits;
+        World.OverlapMultiByObjectType(Hits, Transform.TransformPosition(Bounds.Origin),
+            Transform.GetRotation(), FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeBox(Extent));
+        return Hits.ContainsByPredicate([](const FOverlapResult& Hit)
+        {
+            const auto* Enemy = Cast<AEnemyAI>(Hit.GetActor());
+            return IsValid(Enemy) && Enemy->IsAlive();
+        });
+    }
+
     const UStaticMeshComponent* GetBuildingMesh(TSubclassOf<ARICBuilding> BuildingClass)
     {
         const ARICBuilding* Defaults = BuildingClass.GetDefaultObject();
@@ -795,7 +811,7 @@ bool URICConstructionComponent::TryPlaceAt(
         FixedGroundPosition, TOptional<FVector>(GroundPosition));
     if (!StartPreview(BuildingClass))
     {
-        return RejectPlacement(NSLOCTEXT("Construction", "PreviewFailed", "Cannot create the selected building preview."));
+        return RejectPlacement(NSLOCTEXT("Construction", "PreviewFailed", "Не удалось создать предпросмотр сооружения."));
     }
     SetComponentTickEnabled(false);
     PreviewActor->SetActorHiddenInGame(true);
@@ -833,14 +849,18 @@ bool URICConstructionComponent::TryPlacePreview()
         {
             UE_LOG(LogTemp, Warning,
                 TEXT("Barrier rejected: select an available passage and check the barrier class/money component."));
-            return false;
+            return RejectPlacement(NSLOCTEXT("Construction", "BarrierPassage", "Выберите свободный проход для преграды."));
         }
 
         FTransform PlacementTransform;
         if (!GetBarrierPreviewTransform(*Passage, PlacementTransform))
         {
-            return false;
+            return RejectPlacement(NSLOCTEXT("Construction", "BarrierFit", "Преграда не помещается в выбранном проходе."));
         }
+
+        const auto* PreviewMesh = PreviewActor->GetStaticMeshComponent();
+        if (IsBarrierOccupied(*World, *PreviewMesh, PlacementTransform))
+            return RejectPlacement(NSLOCTEXT("Construction", "BarrierOccupied", "Проход занят врагом. Дождитесь, пока он освободится."));
 
         const int32 Cost = Defaults->GetConstructionCost();
         if (!Money->CanAfford(Cost))
@@ -848,7 +868,7 @@ bool URICConstructionComponent::TryPlacePreview()
             UE_LOG(LogTemp, Warning,
                 TEXT("Barrier rejected: cost %d, balance %d."),
                 Cost, Money->CurrentMoney);
-            return false;
+            return RejectPlacement(NSLOCTEXT("Construction", "Rejected2", "Не хватает золота."));
         }
 
         FActorSpawnParameters SpawnParams;
@@ -866,7 +886,7 @@ bool URICConstructionComponent::TryPlacePreview()
         {
             UE_LOG(LogTemp, Warning,
                 TEXT("Barrier rejected: could not spawn barrier."));
-            return false;
+            return RejectPlacement(NSLOCTEXT("Construction", "BarrierSpawn", "Не удалось возвести преграду."));
         }
 
         UStaticMeshComponent* Mesh = Barrier->BuildingMesh.Get();
@@ -878,7 +898,7 @@ bool URICConstructionComponent::TryPlacePreview()
             Barrier->Destroy();
             UE_LOG(LogTemp, Warning,
                 TEXT("Barrier rejected: passage or spawned barrier is no longer valid."));
-            return false;
+            return RejectPlacement(NSLOCTEXT("Construction", "BarrierPassage", "Выберите свободный проход для преграды."));
         }
 
         // Blueprint мог изменить меш при создании.
@@ -921,7 +941,13 @@ bool URICConstructionComponent::TryPlacePreview()
             Barrier->Destroy();
             UE_LOG(LogTemp, Warning,
                 TEXT("Barrier rejected: spawned mesh does not fit or overlaps another building."));
-            return false;
+            return RejectPlacement(NSLOCTEXT("Construction", "BarrierFit", "Преграда не помещается в выбранном проходе."));
+        }
+
+        if (IsBarrierOccupied(*World, *Mesh, Mesh->GetComponentTransform()))
+        {
+            Barrier->Destroy();
+            return RejectPlacement(NSLOCTEXT("Construction", "BarrierOccupied", "Проход занят врагом. Дождитесь, пока он освободится."));
         }
 
         // Сначала закрепляем преграду за проходом, затем оплачиваем.
@@ -931,7 +957,7 @@ bool URICConstructionComponent::TryPlacePreview()
             Barrier->Destroy();
             UE_LOG(LogTemp, Warning,
                 TEXT("Barrier rejected: passage registration failed."));
-            return false;
+            return RejectPlacement(NSLOCTEXT("Construction", "BarrierPassage", "Выберите свободный проход для преграды."));
         }
 
         if (!Money->TrySpend(Cost))
@@ -939,7 +965,7 @@ bool URICConstructionComponent::TryPlacePreview()
             Barrier->Destroy();
             UE_LOG(LogTemp, Warning,
                 TEXT("Barrier rejected: payment failed."));
-            return false;
+            return RejectPlacement(NSLOCTEXT("Construction", "Rejected9", "Не удалось списать золото."));
         }
 
         UE_LOG(LogTemp, Log,
@@ -965,7 +991,7 @@ bool URICConstructionComponent::TryPlacePreview()
             Warning,
             TEXT("Construction rejected: no valid zone position."));
 
-        return RejectPlacement(NSLOCTEXT("Construction", "Rejected0", "No valid build zone at the selected position."));
+        return RejectPlacement(NSLOCTEXT("Construction", "Rejected0", "Здесь нельзя строить."));
     }
     const ARICBuilding* BuildingDefaults =
         SelectedBuildingClass.GetDefaultObject();
@@ -982,7 +1008,7 @@ bool URICConstructionComponent::TryPlacePreview()
             TEXT("Construction rejected: missing building defaults or money component.")
         );
 
-        return RejectPlacement(NSLOCTEXT("Construction", "Rejected1", "Building class or money component is missing."));
+        return RejectPlacement(NSLOCTEXT("Construction", "Rejected1", "Сооружение недоступно на этом уровне."));
     }
 
     const int32 Cost = BuildingDefaults->GetConstructionCost();
@@ -997,7 +1023,7 @@ bool URICConstructionComponent::TryPlacePreview()
             Money->CurrentMoney
         );
 
-        return RejectPlacement(NSLOCTEXT("Construction", "Rejected2", "Not enough gold."));
+        return RejectPlacement(NSLOCTEXT("Construction", "Rejected2", "Не хватает золота."));
     }
 
     UWorld* World = GetWorld();
@@ -1007,7 +1033,7 @@ bool URICConstructionComponent::TryPlacePreview()
 
     if (!World || !PreviewMesh || !PreviewMesh->GetStaticMesh())
     {
-        return RejectPlacement(NSLOCTEXT("Construction", "Rejected3", "The selected building mesh is missing."));
+        return RejectPlacement(NSLOCTEXT("Construction", "Rejected3", "Модель сооружения недоступна."));
     }
 
     if (HasBuildingOverlap(PreviewMesh, PreviewMesh->GetComponentTransform()))
@@ -1017,7 +1043,7 @@ bool URICConstructionComponent::TryPlacePreview()
             Warning,
             TEXT("Construction rejected: overlaps another building."));
 
-        return RejectPlacement(NSLOCTEXT("Construction", "Rejected4", "The position overlaps another building."));
+        return RejectPlacement(NSLOCTEXT("Construction", "Rejected4", "Здесь уже стоит другое сооружение."));
     }
 
     const FTransform PlacementTransform =
@@ -1046,7 +1072,7 @@ bool URICConstructionComponent::TryPlacePreview()
             Warning,
             TEXT("Construction rejected: could not spawn building."));
 
-        return RejectPlacement(NSLOCTEXT("Construction", "Rejected5", "Could not create the building."));
+        return RejectPlacement(NSLOCTEXT("Construction", "Rejected5", "Не удалось возвести сооружение."));
     }
 
     // Устанавливаем тот же масштаб и позицию, что были у превью.
@@ -1064,7 +1090,7 @@ bool URICConstructionComponent::TryPlacePreview()
             Warning,
             TEXT("Construction rejected: spawned building has no mesh."));
 
-        return RejectPlacement(NSLOCTEXT("Construction", "Rejected6", "The building has no mesh."));
+        return RejectPlacement(NSLOCTEXT("Construction", "Rejected6", "Модель сооружения недоступна."));
     }
 
     // Повторно проверяем реальный объект:
@@ -1085,7 +1111,7 @@ bool URICConstructionComponent::TryPlacePreview()
             Warning,
             TEXT("Construction rejected: invalid building dimensions."));
 
-        return RejectPlacement(NSLOCTEXT("Construction", "Rejected7", "Invalid building dimensions."));
+        return RejectPlacement(NSLOCTEXT("Construction", "Rejected7", "Размеры сооружения не позволяют его разместить."));
     }
 
     const FVector2D ActualHalfSize(
@@ -1147,7 +1173,7 @@ bool URICConstructionComponent::TryPlacePreview()
             Warning,
             TEXT("Construction rejected: spawned building does not fit."));
 
-        return RejectPlacement(NSLOCTEXT("Construction", "Rejected8", "The building does not fit at the selected position."));
+        return RejectPlacement(NSLOCTEXT("Construction", "Rejected8", "Сооружение не помещается в выбранном месте."));
     }
     if (!Money->TrySpend(Cost))
     {
@@ -1159,7 +1185,7 @@ bool URICConstructionComponent::TryPlacePreview()
             TEXT("Construction rejected: payment failed.")
         );
 
-        return RejectPlacement(NSLOCTEXT("Construction", "Rejected9", "Payment failed."));
+        return RejectPlacement(NSLOCTEXT("Construction", "Rejected9", "Не удалось списать золото."));
     }
     UE_LOG(
         LogTemp,

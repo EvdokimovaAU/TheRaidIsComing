@@ -214,7 +214,6 @@ void AEnemySpawner::HandleWaveStarted(int32 WaveNumber)
 
     bIsSpawning = true;
     LastSpawnProgressTime = GetWorld()->GetTimeSeconds();
-    bReportedBlockedSpawn = false;
 
     UE_LOG(LogTemp, Warning,
         TEXT("[EnemySpawner] Wave %d | Active groups: %d"),
@@ -632,13 +631,13 @@ void AEnemySpawner::SpawnNextEnemy()
     if (bSpawnSuccessful)
     {
         LastSpawnProgressTime = Now;
-        bReportedBlockedSpawn = false;
     }
-    else if (BlockedFor >= 30.0 && !bReportedBlockedSpawn)
+    else if (BlockedFor >= 30.0)
     {
-        UE_LOG(LogTemp, Warning, TEXT("[EnemySpawner] Wave %d blocked: keeping pending enemies queued"),
+        UE_LOG(LogTemp, Error, TEXT("[EnemySpawner] Wave %d blocked: no enemies spawned within the retry window"),
             WaveManager->GetCurrentWaveNumber());
-        bReportedBlockedSpawn = true;
+        FailSpawning();
+        return;
     }
 
     const float NextDelay =

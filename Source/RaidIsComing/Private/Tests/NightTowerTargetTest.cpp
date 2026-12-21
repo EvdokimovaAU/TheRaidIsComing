@@ -68,6 +68,19 @@ bool FNightTowerTargetTest::RunTest(const FString& Parameters)
             Mage->Attack();
             CheckShots(0);
         }
+        else
+        {
+            auto* EdgeEnemy = World->SpawnActor<AEnemyTorchbearerAI>(FVector(-500, 500, 0), FRotator::ZeroRotator);
+            if (!TestNotNull(TEXT("Enemy at range boundary"), EdgeEnemy)) return false;
+            EdgeEnemy->RouteProgress = Enemy->RouteProgress + 1.f;
+            for (APlayerAI* Tower : {static_cast<APlayerAI*>(Archer), static_cast<APlayerAI*>(Mage)})
+            {
+                Tower->AttackRange = FVector::Distance(Tower->GetActorLocation(), EdgeEnemy->GetActorLocation()) - 10.f;
+                Tower->DetectionRadius = Tower->AttackRange;
+                TestTrue(TEXT("Boundary enemy capsule intersects detection sphere"),
+                    Tower->FindEnemiesInRadius().Contains(EdgeEnemy));
+            }
+        }
 
         Archer->FindTarget();
         Mage->FindTarget();

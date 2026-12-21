@@ -301,15 +301,21 @@ bool FEnemyEscortObstacleTest::RunTest(const FString& Parameters)
     const bool bSpawnedWithSwordBlocked = Spawner->TrySpawnFromGroup(Group);
     Spawner->ActiveGroups.Add(Group);
     Spawner->bIsSpawning = true;
+    Spawner->WaveManager->WaveState = EWaveState::Spawning;
+    Spawner->LastSpawnProgressTime = World->GetTimeSeconds();
+    Spawner->SpawnNextEnemy();
+    TestTrue(TEXT("Temporarily blocked wave keeps both enemies queued for a retry"), Spawner->bIsSpawning &&
+        Spawner->HasPendingEnemies() && World->GetTimerManager().IsTimerActive(Spawner->SpawnTimer));
     Spawner->LastSpawnProgressTime = World->GetTimeSeconds() - 60.0;
+    AddExpectedError(TEXT("blocked: no enemies spawned within the retry window"));
     Spawner->SpawnNextEnemy();
     SwordCapsule->SetCapsuleSize(DefaultSwordRadius, DefaultSwordHalfHeight);
     TestFalse(TEXT("A blocked swordsman cannot leave its mage unescorted"), bSpawnedWithSwordBlocked);
     TestEqual(TEXT("Blocked swordsman remains queued"), Group.RemainingSwordsmen, 1);
     TestEqual(TEXT("Mage remains queued with blocked swordsman"), Group.RemainingMages, 1);
-    TestTrue(TEXT("A blocked wave keeps trying after the old timeout"), Spawner->bIsSpawning &&
-        Spawner->HasPendingEnemies() && World->GetTimerManager().IsTimerActive(Spawner->SpawnTimer));
-    World->GetTimerManager().ClearTimer(Spawner->SpawnTimer);
+    TestTrue(TEXT("A permanently blocked wave enters the failed state"),
+        Spawner->WaveManager->WaveState == EWaveState::Failed);
+    TestFalse(TEXT("A failed wave stops the retry timer"), World->GetTimerManager().IsTimerActive(Spawner->SpawnTimer));
 
     // Verify the real building Blueprints support the collision query used by
     // both attack positioning and damage, rather than silently relying on AABBs.

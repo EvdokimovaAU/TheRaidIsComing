@@ -137,7 +137,6 @@ private:
     float CurrentSpawnInterval = 1.5f;
 
     double LastSpawnProgressTime = 0.0;
-    bool bReportedBlockedSpawn = false;
 
     bool bIsSpawning = false;
 };

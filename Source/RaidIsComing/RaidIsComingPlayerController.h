@@ -29,7 +29,7 @@ class ARaidIsComingPlayerController : public APlayerController
     GENERATED_BODY()
 
 public:
-    void OpenPauseMenu(FText Title = FText::GetEmpty());
+    void OpenPauseMenu(FText Title = FText::GetEmpty(), bool bCanResume = true);
     ARaidIsComingPlayerController();
 
 protected:
@@ -125,6 +125,13 @@ private:
     void ShowSearchlightTraining(bool bNight);
 
     TSharedPtr<class SWidget> PauseMenu;
+    TSharedPtr<class SWidget> PlacementNotice;
+    FTimerHandle PlacementNoticeTimer;
+    FTimerHandle CombatUIUpdateTimer;
+    TOptional<int32> MenuGold;
+    void RemovePlacementNotice();
+    void UpdateCombatUI();
+    void RefreshTowerAvailability();
     void RemovePauseMenu();
     void ResumeFromPause();
 
