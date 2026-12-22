@@ -11,6 +11,8 @@
 #include "Construction/RICBuildTypes.h"
 
 #include "AIController.h"
+#include "Animation/AnimSequence.h"
+#include "UObject/ConstructorHelpers.h"
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
 #include "Components/CapsuleComponent.h"
@@ -39,6 +41,10 @@ void AEnemySwordsmanAI::OnCombatNavigationChanged(ANavigationData* NavData)
 
 AEnemySwordsmanAI::AEnemySwordsmanAI()
 {
+    static ConstructorHelpers::FObjectFinder<UAnimSequence> DeathClip(
+        TEXT("/Game/Blueprints/AI/Assets_AI/Skeleton_Minion__2_Rig_Medium_001_Rig_Medium_001_Dead_.Skeleton_Minion__2_Rig_Medium_001_Rig_Medium_001_Dead_"));
+    DeathAnimation = DeathClip.Object;
+
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.bStartWithTickEnabled = false;
 
@@ -493,7 +499,13 @@ void AEnemySwordsmanAI::MoveToTarget()
     }
     else
     {
-        if (!HasFreePathToCapitol()) return;
+        if (!HasFreePathToCapitol())
+        {
+            // A reachable melee position can be temporarily unavailable even
+            // when the road toward the Capitol is open.
+            AEnemyAI::MoveToTarget();
+            return;
+        }
         Destination = CachedCapitolDestination;
     }
     if (!HasEscortMage() && StartCapitolLaneMove(Destination)) return;
@@ -684,7 +696,7 @@ void AEnemySwordsmanAI::CheckWallAhead()
     {
         OnObstacleDetected(ClosestWall);
     }
-    else if (HasFreePathToCapitol()) MoveToTarget();
+    else MoveToTarget();
 }
 
 // NAVIGATION

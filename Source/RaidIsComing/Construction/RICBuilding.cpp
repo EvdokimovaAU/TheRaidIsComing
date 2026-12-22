@@ -45,13 +45,15 @@ bool ARICBuilding::IsDestructible() const
 
 int32 ARICBuilding::GetConstructionCost() const
 {
-    // These tower prices are printed on the build-menu artwork.
+    // These prices are printed on the build-menu artwork.
     switch (BuildingType)
     {
     case ERICBuildingType::ArcherTower:
         return 150;
     case ERICBuildingType::MageTower:
         return 200;
+    case ERICBuildingType::Barrier:
+        return 50;
     default:
         return ConstructionCost;
     }

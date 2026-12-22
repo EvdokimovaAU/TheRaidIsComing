@@ -10,6 +10,8 @@
 #include "Construction/RICBuildTypes.h"
 
 #include "AIController.h"
+#include "Animation/AnimSequence.h"
+#include "UObject/ConstructorHelpers.h"
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
 #include "Navigation/PathFollowingComponent.h"
@@ -53,6 +55,10 @@ void AEnemyMageAI::OnCombatNavigationChanged(ANavigationData* NavData)
 
 AEnemyMageAI::AEnemyMageAI()
 {
+    static ConstructorHelpers::FObjectFinder<UAnimSequence> DeathClip(
+        TEXT("/Game/Blueprints/AI/Assets_AI/Skeleton_Mage__2_Rig_Medium_Rig_Medium_Dead_.Skeleton_Mage__2_Rig_Medium_Rig_Medium_Dead_"));
+    DeathAnimation = DeathClip.Object;
+
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.bStartWithTickEnabled = false;
     bAutoStartMovement = false;
@@ -1397,12 +1403,20 @@ void AEnemyMageAI::RequestMoveToActor(AActor* MoveTarget, float InAcceptanceRadi
     auto* Building = Cast<ARICBuilding>(MoveTarget);
     if (MoveTarget == Capitol.Get())
     {
-        if (!EnsureMarchAnchor()) return;
-        Destination = MarchAnchor;
-        if (StartCapitolLaneMove(Destination))
+        if (bBarrierRemovalForCombat)
         {
-            CurrentMoveTarget = MoveTarget;
-            return;
+            // The swordsmen are already attacking. Only the mage needs a slot.
+            if (!EnemyCombatNavigation::FindApproach(this, Building, AttackRange, Destination)) return;
+        }
+        else
+        {
+            if (!EnsureMarchAnchor()) return;
+            Destination = MarchAnchor;
+            if (StartCapitolLaneMove(Destination))
+            {
+                CurrentMoveTarget = MoveTarget;
+                return;
+            }
         }
     }
     else if (!EnemyCombatNavigation::FindApproach(this, Building, WallAttackDistance, Destination)) return;

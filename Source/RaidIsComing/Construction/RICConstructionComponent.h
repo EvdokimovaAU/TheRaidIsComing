@@ -33,6 +33,7 @@ public:
 
     UFUNCTION(BlueprintCallable, Category = "Construction")
     bool TryPlacePreview();
+    bool TryPlaceBarrierAtPassage(ARICPassage* Passage, TSubclassOf<ARICBuilding> BuildingClass);
 
     UFUNCTION(BlueprintPure, Category = "Construction")
     bool IsBuildingMode() const;
@@ -48,6 +49,8 @@ public:
     // Suspend the existing preview, keeping highlights. Returns the footprint center on the zone plane.
     bool FreezePreview(FVector& OutGroundPosition);
     bool CanPlaceAt(TSubclassOf<ARICBuilding> BuildingClass, const FVector& GroundPosition) const;
+    bool FindAvailablePlacementPosition(TSubclassOf<ARICBuilding> BuildingClass,
+        const FVector& WantedCenter, FVector& OutCenter) const;
     bool TryPlaceAt(TSubclassOf<ARICBuilding> BuildingClass, const FVector& GroundPosition);
 
     UPROPERTY(BlueprintAssignable, Category = "Construction")
@@ -77,8 +80,9 @@ private:
     void UpdateBarrierPreviewPosition();
     void HidePassageHighlights();
 
-    bool GetBarrierPreviewTransform(
+    bool GetBarrierPlacementTransform(
         const ARICPassage& Passage,
+        TSubclassOf<ARICBuilding> BuildingClass,
         FTransform& OutTransform) const;
     bool GetBarrierTransform(
         const ARICPassage& Passage,

@@ -4,7 +4,8 @@
 #include "Lighting/SearchlightZone.h"
 #include "Lighting/DayNightManager.h"
 #include "Construction/RICMoneyComponent.h"
-#include "Components/InstancedStaticMeshComponent.h"
+#include "EngineUtils.h"
+#include "Editor.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -106,6 +107,36 @@ bool FSearchlightZoneTest::RunTest(const FString& Parameters)
     Camera->ModifyCamera(.016f, View);
     TestTrue(TEXT("Selecting the central light restores the camera rig and cancels pending pan"),
         View.Location.Equals(CapitolCameraLocation));
+
+    for (const TCHAR* Map : {TEXT("/Game/Levels/Level_2"), TEXT("/Game/Levels/Level_3")})
+    {
+        FAutomationEditorCommonUtils::LoadMap(Map);
+        UWorld* Level = GEditor->GetEditorWorldContext().World();
+        if (!TestNotNull(FString::Printf(TEXT("%s loads"), Map), Level)) continue;
+        if (!TestEqual(TEXT("Loaded requested map"), Level->GetOutermost()->GetName(), FString(Map))) continue;
+        auto* LevelNight = Level->SpawnActor<ADayNightManager>();
+        LevelNight->LightingMode = ERICLightingMode::PermanentNight;
+        int32 BuiltSites = 0;
+        for (TActorIterator<ASearchlightZone> It(Level); It; ++It)
+        {
+            if (It->Number < 2) continue;
+            auto* Funds = NewObject<URICMoneyComponent>(*It);
+            Funds->CurrentMoney = ASearchlightZone::ConstructionCost;
+            const FString SiteName = FString::Printf(TEXT("%s site %d"), Map, It->Number);
+            if (!TestTrue(SiteName + TEXT(" builds"), It->Build(*Funds))) continue;
+            ++BuiltSites;
+            auto* BuiltLight = It->Light.Get();
+            BuiltLight->DayNightManager = LevelNight;
+            if (!BuiltLight->HasActorBegunPlay()) BuiltLight->DispatchBeginPlay();
+            const auto* Shaft = BuiltLight->FindComponentByClass<UProceduralMeshComponent>();
+            TestTrue(SiteName + TEXT(" beam starts at the lamp"),
+                Shaft && Shaft->IsVisible() && Shaft->GetComponentLocation().Equals(BuiltLight->GetBeamOrigin()));
+            const auto* Outline = It->FindComponentByClass<UProceduralMeshComponent>();
+            TestTrue(SiteName + TEXT(" has a continuous radius mesh"), Outline && Outline->GetNumSections() == 1);
+        }
+        TestTrue(FString::Printf(TEXT("%s has buildable searchlights"), Map), BuiltSites > 0);
+        Level->GetOutermost()->SetDirtyFlag(false);
+    }
     return true;
 }
 #endif

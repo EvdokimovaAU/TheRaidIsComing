@@ -6,6 +6,23 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 
+void URICCampaignProgress::CompleteLevel(const FString& MapName)
+{
+    if (MapName == TEXT("Level_1"))
+    {
+        HighestUnlockedLevel = FMath::Max(HighestUnlockedLevel, 2);
+    }
+    else if (MapName == TEXT("Level_2"))
+    {
+        HighestUnlockedLevel = 3;
+    }
+}
+
+FName URICCampaignProgress::GetResumeMap() const
+{
+    return FName(FString::Printf(TEXT("/Game/Levels/Level_%d"), HighestUnlockedLevel));
+}
+
 void RICLevelTravel::RestartCurrentLevel(APlayerController* Controller)
 {
     if (!IsValid(Controller) || !Controller->GetWorld())

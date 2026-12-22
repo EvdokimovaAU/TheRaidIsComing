@@ -12,6 +12,7 @@ class URICAudioSettingsSubsystem : public UWorldSubsystem
 
 public:
     URICAudioSettingsSubsystem();
+    void PreviewMusicVolume(float Value);
 
 protected:
     virtual bool DoesSupportWorldType(EWorldType::Type WorldType) const override;

@@ -6,10 +6,12 @@
 #include "Construction/RICBuilding.h"
 #include "Construction/RICBuildZone.h"
 #include "Construction/RICMoneyComponent.h"
+#include "Construction/RICPassage.h"
 #include "Construction/RICPlacementMath.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "Engine/Texture2D.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 
@@ -178,6 +180,102 @@ bool FRICBuildMenuPlacementTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Saved point is actual footprint center"), FVector2D(ArcherCenter).Equals(FVector2D(Ground), 0.01));
     TestTrue(TEXT("Mage fits same footprint despite different pivot"), Construction->TryPlaceAt(MageClass, Ground));
     TestEqual(TEXT("Ring mage charged once"), Money->CurrentMoney, BeforeRingMage - MageCost);
+
+    for (TActorIterator<ARICBuilding> It(World); It; ++It) It->Destroy();
+    Zone->ZoneShape = ERICBuildZoneShape::Rectangle;
+    Zone->HalfSize = FVector2D(90.0, 90.0);
+    Zone->SetActorLocation(FVector::ZeroVector);
+    Ground = FVector::ZeroVector;
+    const FVector MageWantedAtEdge(85.0, 0.0, 0.0);
+    Money->CurrentMoney = MageCost;
+    TestTrue(TEXT("Freeze a tower preview inside a narrow build area"), BeginFrozenSelection());
+    TestTrue(TEXT("Mage stays available when it can fit after snapping inward"),
+        Construction->CanPlaceAt(MageClass, MageWantedAtEdge));
+    TestTrue(TEXT("Mage placement snaps to the available width"),
+        Construction->TryPlaceAt(MageClass, MageWantedAtEdge));
+    TestEqual(TEXT("Snapped mage is charged once"), Money->CurrentMoney, 0);
+    int32 NarrowMageCount = 0;
+    for (TActorIterator<ARICBuilding> It(World); It; ++It)
+    {
+        if (It->IsA(MageClass) && !It->IsActorBeingDestroyed())
+        {
+            ++NarrowMageCount;
+            TestTrue(TEXT("Snapped mage remains inside the narrow build area"),
+                FMath::Abs(It->BuildingMesh->Bounds.Origin.X) < Zone->HalfSize.X
+                && FMath::Abs(It->BuildingMesh->Bounds.Origin.Y) < Zone->HalfSize.Y);
+        }
+    }
+    TestEqual(TEXT("Exactly one snapped mage"), NarrowMageCount, 1);
+
+    UClass* BarrierClass = LoadClass<ARICBuilding>(nullptr,
+        TEXT("/Game/Blueprints/Buildings/BP_Barrier.BP_Barrier_C"));
+    if (!TestNotNull(TEXT("Existing barrier Blueprint"), BarrierClass)) return false;
+    TestNotNull(TEXT("Imported wall menu texture"),
+        LoadObject<UTexture2D>(nullptr, TEXT("/Game/Assets/UI/Wall.Wall")));
+    ARICBuilding* BarrierDefaults = BarrierClass->GetDefaultObject<ARICBuilding>();
+    const int32 PreviousBarrierCost = BarrierDefaults->ConstructionCost;
+    ON_SCOPE_EXIT { BarrierDefaults->ConstructionCost = PreviousBarrierCost; };
+    BarrierDefaults->ConstructionCost = 73;
+    TestEqual(TEXT("Barrier uses the shared price printed on the menu"), BarrierDefaults->GetConstructionCost(), 50);
+    const UStaticMeshComponent* BarrierMesh = BarrierClass->GetDefaultObject<ARICBuilding>()->BuildingMesh.Get();
+    if (!TestNotNull(TEXT("Configured fence mesh"), BarrierMesh)) return false;
+    const FVector BarrierScale = BarrierMesh->GetRelativeScale3D();
+    const FBoxSphereBounds BarrierBounds = BarrierMesh->CalcBounds(FTransform(
+        BarrierMesh->GetRelativeRotation().Quaternion(), BarrierMesh->GetRelativeLocation(), BarrierScale));
+    UStaticMesh* PassagePlane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
+    if (!TestNotNull(TEXT("Passage highlight plane"), PassagePlane)) return false;
+    struct FPassageCase { FVector2D HalfSize; float Yaw; int32 Level; };
+    const FPassageCase PassageCases[] = {
+        { FVector2D(140.0, 30.0), 30.0f, 1 },
+        { FVector2D(115.0, 65.0), 0.0f, 2 },
+        { FVector2D(115.0, 95.0), 61.0f, 2 },
+        { FVector2D(115.0, 65.0), 120.0f, 3 },
+        { FVector2D(55.0, 10.0), 120.0f, 3 }
+    };
+    int32 PassageIndex = 0;
+    for (const FPassageCase& PassageCase : PassageCases)
+    {
+        const FVector PassageLocation(10000.0 + PassageIndex * 1000.0, 0.0, 0.0);
+        ARICPassage* Passage = World->SpawnActor<ARICPassage>(
+            PassageLocation, FRotator(0.0, PassageCase.Yaw, 0.0));
+        if (!TestNotNull(TEXT("Passage fit test actor"), Passage)) return false;
+        Passage->HalfSize = FVector(PassageCase.HalfSize.X, PassageCase.HalfSize.Y, 100.0);
+        Passage->HighlightMesh->SetStaticMesh(PassagePlane);
+        Passage->OnConstruction(Passage->GetActorTransform());
+        const FVector HighlightExtent = PassagePlane->GetBounds().BoxExtent * Passage->HighlightMesh->GetRelativeScale3D();
+        TestTrue(TEXT("Fallback highlight fits the authored passage width"),
+            FMath::IsNearlyEqual(HighlightExtent.X, PassageCase.HalfSize.X));
+        TestTrue(TEXT("Fallback highlight fits the authored passage depth"),
+            FMath::IsNearlyEqual(HighlightExtent.Y, PassageCase.HalfSize.Y));
+        FTransform FenceTransform;
+        const FString Description = FString::Printf(
+            TEXT("Fence fits Level %d passage %d at %.0f x %.0f"), PassageCase.Level, PassageIndex,
+            PassageCase.HalfSize.X, PassageCase.HalfSize.Y);
+        if (TestTrue(Description, Construction->GetBarrierTransform(
+            *Passage, *BarrierMesh, BarrierScale, BarrierBounds, FenceTransform)))
+        {
+            const FBoxSphereBounds FittedBounds = BarrierMesh->CalcBounds(FTransform(
+                BarrierMesh->GetRelativeRotation().Quaternion(), FVector::ZeroVector,
+                FenceTransform.GetScale3D()));
+            TestTrue(TEXT("Fence footprint stays inside the passage"),
+                FittedBounds.BoxExtent.X <= Passage->HalfSize.X &&
+                FittedBounds.BoxExtent.Y <= Passage->HalfSize.Y);
+            TestEqual(TEXT("Fence height is preserved"), FittedBounds.BoxExtent.Z, BarrierBounds.BoxExtent.Z);
+            TestFalse(TEXT("Buying a barrier requires no world preview"), Construction->IsBuildingMode());
+            Money->CurrentMoney = 49;
+            TestFalse(TEXT("Cannot buy a barrier for 49 gold"), Construction->TryPlaceBarrierAtPassage(Passage, BarrierClass));
+            TestEqual(TEXT("Rejected purchase keeps the gold"), Money->CurrentMoney, 49);
+            TestTrue(TEXT("Rejected purchase leaves the passage open"), Passage->IsOpen());
+            Money->CurrentMoney = 50;
+            TestTrue(TEXT("Can buy a barrier for 50 gold"), Construction->TryPlaceBarrierAtPassage(Passage, BarrierClass));
+            TestEqual(TEXT("Successful purchase charges exactly 50 gold"), Money->CurrentMoney, 0);
+            TestFalse(TEXT("Successful purchase closes the selected passage"), Passage->IsOpen());
+            Money->CurrentMoney = 50;
+            TestFalse(TEXT("Occupied passage rejects a second purchase"), Construction->TryPlaceBarrierAtPassage(Passage, BarrierClass));
+            TestEqual(TEXT("Rejected repeat purchase keeps the gold"), Money->CurrentMoney, 50);
+        }
+        ++PassageIndex;
+    }
     return true;
 }
 #endif

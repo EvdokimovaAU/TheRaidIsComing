@@ -7,6 +7,7 @@
 #include "EnemyAI.generated.h"
 
 class AEnemyAI;
+class UAnimSequence;
 class UNavigationPath;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
@@ -100,6 +101,9 @@ public:
     virtual void Die() override;
 
 protected:
+    UPROPERTY(EditDefaultsOnly, Category = "AI|Death")
+    TObjectPtr<UAnimSequence> DeathAnimation;
+
     bool StartCapitolLaneMove(const FVector& Goal);
     virtual void BeginPlay() override;
 

@@ -255,6 +255,10 @@ void ASearchlight::BeginPlay()
         SpotLight->SetCastShadows(false);
     }
     ApplySettings();
+    if (!bUseCapitolSearchlight && ZoneNumber > 1)
+    {
+        if (auto* Marker = ZoneMarker.Get()) Marker->InstallTowerModel(*this);
+    }
     double FixedOutlineRadius = 0.0;
     double SweepGroundZ = Base.Z;
     if (bUseCapitolCoverageRing)
@@ -300,7 +304,8 @@ void ASearchlight::BeginPlay()
     }
     if (ZoneNumber == 1)
     {
-        const FTransform MarkerTransform(FRotator::ZeroRotator, Base);
+        const FVector MarkerLocation(Base.X, Base.Y, SweepGroundZ);
+        const FTransform MarkerTransform(FRotator::ZeroRotator, MarkerLocation);
         auto* Marker = GetWorld()->SpawnActorDeferred<ASearchlightZone>(ASearchlightZone::StaticClass(),
             MarkerTransform, this, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
         if (Marker)
@@ -516,11 +521,9 @@ void ASearchlight::Tick(float DeltaSeconds)
         RefreshActivation();
         return;
     }
-    const FQuat PreviousRotation = SpotLight->GetComponentQuat();
     UpdateBeamRotation(DeltaSeconds);
     if (auto* Marker = ZoneMarker.Get())
-        Marker->SetAimOutlineVisible(bPlayerControlled &&
-            PreviousRotation.AngularDistance(SpotLight->GetComponentQuat()) > FMath::DegreesToRadians(0.02));
+        Marker->SetAimOutlineVisible(bPlayerControlled && bHasAimLocation);
     FaceBeamToCamera();
 }
 

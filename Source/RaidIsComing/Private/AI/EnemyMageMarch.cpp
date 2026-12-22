@@ -118,18 +118,40 @@ bool AEnemyMageAI::BuildEscortRoute()
     TRACE_CPUPROFILER_EVENT_SCOPE(RIC_BuildEscortRoute);
 
     if (!EscortRoute.IsEmpty()) return true;
-    if (!EnsureMarchAnchor()) return false;
+    const bool bHasCombatSlots = EnsureMarchAnchor();
     AEnemyAI* Leader = this;
     if (FollowedSwordsman.IsValid()) Leader = FollowedSwordsman.Get();
     FVector Goal = MarchAnchor;
-    if (auto* Sword = Cast<AEnemySwordsmanAI>(Leader))
-        if (!FindEscortMarchDestination(Sword, Goal)) return false;
+    if (bHasCombatSlots)
+    {
+        if (auto* Sword = Cast<AEnemySwordsmanAI>(Leader))
+            if (!FindEscortMarchDestination(Sword, Goal)) return false;
+    }
+    else
+    {
+        if (!IsValid(Capitol.Get())) return false;
+        if (bEscortMarchActive && ObstaclePhase == EObstaclePhase::None)
+        {
+            TryStartObstacleAction(true);
+            if (ObstaclePhase != EObstaclePhase::None) return false;
+        }
+        Goal = Capitol->GetActorLocation();
+    }
     auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+    if (!bHasCombatSlots && Nav)
+    {
+        FNavLocation Projected;
+        if (!Nav->ProjectPointToNavigation(Goal, Projected, FVector(400.f, 400.f, 300.f))) return false;
+        Goal = Projected.Location;
+    }
     auto* Path = Nav ? Nav->FindPathToLocationSynchronously(GetWorld(), Leader->GetActorLocation(), Goal, Leader) : nullptr;
-    if (!IsValid(Path) || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.Num() < 2) return false;
+    if (!IsValid(Path) || !Path->IsValid() || (bHasCombatSlots && Path->IsPartial()) ||
+        Path->PathPoints.Num() < 2 ||
+        FVector::Dist2D(Leader->GetActorLocation(), Path->PathPoints.Last()) <= EnemyCombatNavigation::AcceptanceRadius)
+        return false;
     EscortRoute = Path->PathPoints;
     FVector Waypoint;
-    Leader->FindCapitolLane(Goal, Waypoint, &EscortRoute, Path);
+    if (bHasCombatSlots) Leader->FindCapitolLane(Goal, Waypoint, &EscortRoute, Path);
     EscortRouteDistances = {0.f};
     for (int32 Index = 1; Index < EscortRoute.Num(); ++Index)
         EscortRouteDistances.Add(EscortRouteDistances.Last() + FVector::Dist2D(EscortRoute[Index - 1], EscortRoute[Index]));
@@ -196,6 +218,7 @@ void AEnemyMageAI::UpdateEscortMarch()
     if (Now < NextEscortRouteRetryTime) return;
     if (!BuildEscortRoute())
     {
+        if (ObstaclePhase != EObstaclePhase::None) return;
         ClearMarchPlan();
         NextEscortRouteRetryTime = Now + 1.f;
         auto* Building = Cast<ARICBuilding>(Capitol.Get());
@@ -225,7 +248,14 @@ void AEnemyMageAI::UpdateEscortMarch()
     }
     const float Spacing = CapsuleRadius * 2.f + 12.f;
     const float LeadProgress = MarchMoves.FindChecked(Leader).Progress;
-    bFinishingEscortMarch |= EscortRouteDistances.Last() - LeadProgress <= Spacing;
+    const bool bNearRouteEnd = EscortRouteDistances.Last() - LeadProgress <= Spacing;
+    bFinishingEscortMarch |= MarchBuilding.IsValid() && bNearRouteEnd;
+    if (!MarchBuilding.IsValid() && EscortRouteDistances.Last() - LeadProgress <= 10.f)
+    {
+        ClearMarchPlan();
+        NextEscortRouteRetryTime = Now + 1.f;
+        return;
+    }
     TOptional<FVector> StalledPosition;
     const auto AdvanceMember = [this, Now, &StalledPosition](AEnemyAI* Member, const FVector& Goal, float MemberSpeed)
     {

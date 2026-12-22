@@ -11,6 +11,7 @@
 #include "AI/EnemyTorchbearerAI.h"
 
 #include "Kismet/GameplayStatics.h"
+#include "Animation/AnimSequence.h"
 #include "AIController.h"
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
@@ -428,7 +429,7 @@ void AEnemyAI::MoveToTarget()
 
     if (!bEnemyOnNavMesh)
     {
-        UE_LOG(LogTemp, Error,
+        UE_LOG(LogRICEnemyMovement, Verbose,
             TEXT("[EnemyAI] Enemy is outside NavMesh"));
 
         ScheduleNavigationRetry();
@@ -470,9 +471,10 @@ void AEnemyAI::MoveToTarget()
             this
         );
 
+    const bool bCanApproachCapitol = CurrentTarget == Capitol && IsA<AEnemySwordsmanAI>();
     if (!IsValid(Path) ||
         !Path->IsValid() ||
-        (Path->IsPartial() && !IsA<AEnemyTorchbearerAI>()))
+        (Path->IsPartial() && !bCanApproachCapitol && !IsA<AEnemyTorchbearerAI>()))
     {
         UE_LOG(LogTemp, Warning,
             TEXT("[EnemyAI] Complete path not found"));
@@ -492,13 +494,28 @@ void AEnemyAI::MoveToTarget()
 
     // START MOVEMENT
 
-    if (CurrentTarget == Capitol && StartCapitolLaneMove(TargetNavLocation.Location)) return;
+    FVector Destination = TargetNavLocation.Location;
+    float MoveAcceptanceRadius = AcceptanceRadius;
+    if (Path->IsPartial() && bCanApproachCapitol)
+    {
+        // Projection at the Capitol's centre can land on its roof. Follow
+        // the reachable part of the route and keep looking for a melee slot.
+        MoveAcceptanceRadius = 8.0f;
+        if (Path->PathPoints.Num() < 2 ||
+            FVector::Dist2D(EnemyLocation, Path->PathPoints.Last()) <= MoveAcceptanceRadius)
+        {
+            ScheduleNavigationRetry();
+            return;
+        }
+        Destination = Path->PathPoints.Last();
+    }
+    else if (CurrentTarget == Capitol && StartCapitolLaneMove(Destination)) return;
 
     const EPathFollowingRequestResult::Type Result =
         EnemyController->MoveToLocation(
-            TargetNavLocation.Location,
-            AcceptanceRadius,
-            true,
+            Destination,
+            MoveAcceptanceRadius,
+            !Path->IsPartial(),
             true,
             false,
             true,
@@ -623,14 +640,19 @@ void AEnemyAI::Die()
     StopMovement();
 
     Super::Die();
+    GetCharacterMovement()->DisableMovement();
+
+    TInlineComponentArray<URICOverheadHealthBar*, 2> HealthBars(this);
+    for (URICOverheadHealthBar* HealthBar : HealthBars)
+    {
+        HealthBar->SetVisibility(false);
+    }
 
     UE_LOG(LogTemp, Warning,
         TEXT("[EnemyAI] Enemy died: %s"),
         *GetName());
 
     GrantKillReward();
-
-    OnEnemyDied.Broadcast(this);
 
     if (UCapsuleComponent* Capsule =
         GetCapsuleComponent())
@@ -640,18 +662,29 @@ void AEnemyAI::Die()
         );
     }
 
+    float ActualDestroyDelay = FMath::Max(DeathDestroyDelay, 0.01f);
     if (USkeletalMeshComponent* EnemyMesh =
         GetMesh())
     {
-        EnemyMesh->SetCollisionEnabled(
-            ECollisionEnabled::NoCollision
-        );
+        EnemyMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        if (EnemyMesh->GetSkeletalMeshAsset() && DeathAnimation)
+        {
+            EnemyMesh->PlayAnimation(DeathAnimation, false);
+            ActualDestroyDelay = FMath::Max(ActualDestroyDelay, DeathAnimation->GetPlayLength() + 0.25f);
+        }
+        else if (EnemyMesh->GetPhysicsAsset())
+        {
+            // Physics only: projectiles, targeting queries and live pawns ignore the corpse.
+            EnemyMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+            EnemyMesh->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+            EnemyMesh->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
+            EnemyMesh->SetSimulatePhysics(true);
+            ActualDestroyDelay = FMath::Max(ActualDestroyDelay, 2.0f);
+        }
     }
 
-    const float ActualDestroyDelay =
-        FMath::Max(DeathDestroyDelay, 0.01f);
-
     SetLifeSpan(ActualDestroyDelay);
+    OnEnemyDied.Broadcast(this);
 
     UE_LOG(LogTemp, Warning,
         TEXT("[EnemyAI] %s scheduled for removal in %.2f seconds"),

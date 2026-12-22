@@ -6,6 +6,7 @@
 
 class ASearchlight;
 class UStaticMeshComponent;
+class UProceduralMeshComponent;
 class UInstancedStaticMeshComponent;
 class UTextRenderComponent;
 class UMaterialInstanceDynamic;
@@ -54,13 +55,16 @@ private:
     TObjectPtr<class UMaterialInterface> SelectionMaterial;
     UPROPERTY()
     TObjectPtr<class UStaticMesh> DefaultTowerMesh;
+    friend class ASearchlight;
     void InstallTowerModel(ASearchlight& Searchlight);
     void PrepareMaterials();
     void RebuildOutline();
     UPROPERTY(VisibleAnywhere, Category="Searchlight|Components")
     TObjectPtr<UStaticMeshComponent> Pad;
     UPROPERTY(VisibleAnywhere, Category="Searchlight|Components")
-    TObjectPtr<UInstancedStaticMeshComponent> Ring;
+    TObjectPtr<UInstancedStaticMeshComponent> Ring; // Serialized by existing level instances.
+    UPROPERTY(VisibleAnywhere, Category="Searchlight|Components")
+    TObjectPtr<UProceduralMeshComponent> RangeRibbon;
     UPROPERTY(VisibleAnywhere, Category="Searchlight|Components")
     TObjectPtr<UTextRenderComponent> Label;
     UPROPERTY(Transient)

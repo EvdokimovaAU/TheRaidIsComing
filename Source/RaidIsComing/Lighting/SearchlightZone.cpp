@@ -4,6 +4,7 @@
 #include "DayNightManager.h"
 #include "Construction/RICBuildZone.h"
 #include "Construction/RICMoneyComponent.h"
+#include "ProceduralMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Components/SpotLightComponent.h"
@@ -38,8 +39,13 @@ ASearchlightZone::ASearchlightZone()
 
     Ring = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("RangeOutline"));
     Ring->SetupAttachment(GetRootComponent());
-    static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
-    Ring->SetStaticMesh(Cube.Object);
+    Ring->SetHiddenInGame(true);
+    Ring->SetVisibility(false);
+    Ring->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Ring->SetCanEverAffectNavigation(false);
+
+    RangeRibbon = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("RangeRibbon"));
+    RangeRibbon->SetupAttachment(GetRootComponent());
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> Surface(
         TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
     if (Surface.Succeeded())
@@ -47,12 +53,12 @@ ASearchlightZone::ASearchlightZone()
         Pad->SetMaterial(0, Surface.Object);
     }
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> OutlineMaterial(
-        TEXT("/Engine/EngineDebugMaterials/LevelColorationUnlitMaterial.LevelColorationUnlitMaterial"));
-    if (OutlineMaterial.Succeeded()) Ring->SetMaterial(0, OutlineMaterial.Object);
-    Ring->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    Ring->SetCanEverAffectNavigation(false);
-    Ring->SetCastShadow(false);
-    Ring->SetVisibility(false);
+        TEXT("/Game/Assets/Level/M_CapitolBeam.M_CapitolBeam"));
+    if (OutlineMaterial.Succeeded()) RangeRibbon->SetMaterial(0, OutlineMaterial.Object);
+    RangeRibbon->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    RangeRibbon->SetCanEverAffectNavigation(false);
+    RangeRibbon->SetCastShadow(false);
+    RangeRibbon->SetVisibility(false);
 
     Label = CreateDefaultSubobject<UTextRenderComponent>(TEXT("Number"));
     Label->SetupAttachment(GetRootComponent());
@@ -68,6 +74,7 @@ ASearchlightZone::ASearchlightZone()
 void ASearchlightZone::OnConstruction(const FTransform& Transform)
 {
     Super::OnConstruction(Transform);
+    Ring->SetVisibility(false);
     Label->SetText(FText::AsNumber(Number));
     PrepareMaterials();
     RebuildOutline();
@@ -76,50 +83,51 @@ void ASearchlightZone::OnConstruction(const FTransform& Transform)
 
 void ASearchlightZone::RebuildOutline()
 {
-    Ring->ClearInstances();
+    RangeRibbon->ClearAllMeshSections();
     const bool bBuilt = IsValid(Light);
-    const bool bDirectedSweep = bBuilt && Light->UsesDirectedSweep();
     const FVector Center = GetActorLocation();
     const double Radius = FixedOutlineRadius > 0.0 ? FixedOutlineRadius :
         bBuilt ? Light->GetGroundCoverageRadius(Center.Z) :
         FMath::Sqrt(FMath::Max(0.0, FMath::Square(double(BeamRange)) - FMath::Square(double(LampHeight))));
     if (Radius <= 0.0) return;
 
-    FCollisionQueryParams GroundQuery(SCENE_QUERY_STAT(SearchlightRingGround), false, this);
-    if (bBuilt) GroundQuery.AddIgnoredActor(Light);
-    const int32 Segments = bDirectedSweep ? 192 : 96;
-    TArray<FVector> Points;
-    Points.Reserve(Segments);
+    constexpr int32 Segments = 192;
+    constexpr double GroundClearance = 16.0;
+    constexpr double HalfWidth = 10.0;
+    TArray<FVector> Vertices;
+    TArray<int32> Indices;
+    TArray<FLinearColor> Colors;
     for (int32 Index = 0; Index < Segments; ++Index)
     {
         const double Angle = 2.0 * PI * Index / Segments;
         const FVector Direction(FMath::Cos(Angle), FMath::Sin(Angle), 0.0);
-        FVector Point = Center + Direction * Radius;
-        if (bDirectedSweep)
+        // Keep the ribbon on one plane. Traces against scenery pulled individual
+        // segments onto props, while the thin edges shimmered when zooming out.
+        const FVector Point = Center + Direction * Radius + FVector(0.0, 0.0, GroundClearance);
+        for (double Offset : {-HalfWidth, 0.0, HalfWidth})
         {
-            FHitResult Ground;
-            if (GetWorld()->LineTraceSingleByObjectType(Ground, Point + FVector(0.0, 0.0, 800.0),
-                Point - FVector(0.0, 0.0, 1500.0), FCollisionObjectQueryParams(ECC_WorldStatic), GroundQuery))
-            {
-                Point.Z = Ground.ImpactPoint.Z;
-            }
+            Vertices.Add(GetActorTransform().InverseTransformPosition(Point + Direction * Offset));
+            Colors.Add(FLinearColor(1.f, 0.76f, 0.12f, Offset == 0.0 ? 0.22f : 0.f));
         }
-        Points.Add(GetActorTransform().InverseTransformPosition(Point + FVector(0.0, 0.0, 10.0)));
     }
     for (int32 Index = 0; Index < Segments; ++Index)
     {
-        const FVector& Start = Points[Index];
-        const FVector& End = Points[(Index + 1) % Segments];
-        const FVector Segment = End - Start;
-        Ring->AddInstance(FTransform(Segment.Rotation(), (Start + End) * 0.5,
-            FVector((Segment.Size() + 2.0) / 100.0, bDirectedSweep ? 0.07 : 0.30, 0.04)));
+        const int32 Start = Index * 3;
+        const int32 End = ((Index + 1) % Segments) * 3;
+        for (int32 Strip = 0; Strip < 2; ++Strip)
+        {
+            const int32 A = Start + Strip;
+            const int32 B = End + Strip;
+            Indices.Append({A, B, B + 1, A, B + 1, A + 1});
+        }
     }
+    RangeRibbon->CreateMeshSection_LinearColor(0, Vertices, Indices, {}, {}, Colors, {}, false, false);
 }
 
 void ASearchlightZone::BeginPlay()
 {
     Super::BeginPlay();
-    if (Ring->GetInstanceCount() == 0) RebuildOutline();
+    if (RangeRibbon->GetNumSections() == 0) RebuildOutline();
     PrepareMaterials();
     SetHighlight(Number == 1, false);
 }
@@ -128,10 +136,6 @@ void ASearchlightZone::PrepareMaterials()
 {
     if (IsValid(PadMaterial) && Pad->GetMaterial(0) == PadMaterial) return;
     PadMaterial = Pad->CreateDynamicMaterialInstance(0);
-    if (auto* Outline = Ring->CreateDynamicMaterialInstance(0))
-    {
-        Outline->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.05f, 2.f, 4.f));
-    }
 }
 
 void ASearchlightZone::SetHighlight(bool bSelected, bool bPreview)
@@ -174,14 +178,14 @@ void ASearchlightZone::SetHighlight(bool bSelected, bool bPreview)
     else if (PadMaterial)
         PadMaterial->SetVectorParameterValue(TEXT("Color"), bPreview
             ? FLinearColor(.05f, 2.f, 4.f) : FLinearColor(.28f, .32f, .36f));
-    if (!bBuilt) Ring->SetVisibility(bPreview);
+    if (!bBuilt) RangeRibbon->SetVisibility(bPreview);
 }
 
 void ASearchlightZone::SetAimOutlineVisible(bool bVisible)
 {
     if (bShowAimOutline == bVisible) return;
     bShowAimOutline = bVisible;
-    Ring->SetVisibility(bVisible && IsValid(Light) && Light->IsLightActive());
+    RangeRibbon->SetVisibility(bVisible && IsValid(Light) && Light->IsLightActive());
 }
 
 void ASearchlightZone::HandleNightStateChanged(bool bNight)
@@ -189,7 +193,7 @@ void ASearchlightZone::HandleNightStateChanged(bool bNight)
     const bool bDirectedSweep = IsValid(Light) && Light->UsesDirectedSweep();
     Pad->SetVisibility(bNight && !bDirectedSweep && bIsSelected && SelectionMaterial != nullptr);
     Label->SetVisibility(!bNight || !bDirectedSweep);
-    Ring->SetVisibility(bNight && IsValid(Light) && bShowAimOutline);
+    RangeRibbon->SetVisibility(bNight && IsValid(Light) && bShowAimOutline);
 }
 bool ASearchlightZone::CanBuild(const URICMoneyComponent& Money) const
 {
@@ -220,13 +224,13 @@ bool ASearchlightZone::Build(URICMoneyComponent& Money)
     NewLight->MaxRange = BeamRange;
     NewLight->ZoneMarker = this;
     NewLight->SpotLight->SetRelativeLocation(FVector(0, 0, LampHeight + 4.f));
+    InstallTowerModel(*NewLight);
     NewLight->FinishSpawning(Placement);
     if (!IsValid(NewLight))
     {
         Money.AddMoney(Cost);
         return false;
     }
-    InstallTowerModel(*NewLight);
     Light = NewLight;
     RebuildOutline();
     RICSoundEffects::PlayAt(*NewLight, RICSoundEffects::EEffect::Construction);
@@ -251,6 +255,12 @@ void ASearchlightZone::InstallTowerModel(ASearchlight& Searchlight)
         Tower->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
         Tower->SetCanEverAffectNavigation(false);
     }
-    const FBoxSphereBounds Bounds = Tower->Bounds;
+    if (!Tower->GetStaticMesh()) return;
+    const FBoxSphereBounds Bounds = Tower->CalcBounds(Tower->GetComponentTransform());
+    const FName LampSocket(TEXT("SearchlightOrigin"));
+    const FVector Origin = Tower->DoesSocketExist(LampSocket)
+        ? Tower->GetSocketLocation(LampSocket)
+        : Bounds.Origin + FVector(0.0, 0.0, Bounds.BoxExtent.Z + 4.0);
+    Searchlight.SpotLight->SetWorldLocation(Origin);
     BaseRadius = FMath::Max(BaseRadius, float(Bounds.BoxExtent.Size2D()) * 1.25f);
 }

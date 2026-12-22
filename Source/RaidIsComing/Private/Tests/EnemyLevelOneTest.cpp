@@ -274,15 +274,15 @@ private:
         Test->TestTrue(TEXT("Selected Capitol searchlight has no filled ground circle at night"),
             Pad && !Pad->IsVisible());
         Site->SetHighlight(false, false);
-        const auto* Ring = Site->FindComponentByClass<UInstancedStaticMeshComponent>();
-        Test->TestTrue(TEXT("A stationary searchlight hides its coverage outline"),
-            Ring && !Ring->IsVisible() && Ring->GetInstanceCount() > 0);
-        FTransform RingSegment;
-        if (Ring && Ring->GetInstanceTransform(0, RingSegment, true))
+        auto* Ring = Site->FindComponentByClass<UProceduralMeshComponent>();
+        Test->TestTrue(TEXT("The coverage outline is hidden before aiming"),
+            Ring && !Ring->IsVisible() && Ring->GetNumSections() > 0);
+        if (const auto* Section = Ring ? Ring->GetProcMeshSection(0) : nullptr;
+            Section && Section->ProcVertexBuffer.IsValidIndex(1))
         {
-            const double OutlineRadius = FVector::Dist2D(RingSegment.GetLocation(), Origin);
-            Test->TestTrue(TEXT("Thin ring geometry follows the actual lighting boundary"),
-                FMath::IsNearlyEqual(OutlineRadius, OuterRingRadius, 1.0) && RingSegment.GetScale3D().Y < 0.10);
+            const FVector Midpoint = Ring->GetComponentTransform().TransformPosition(Section->ProcVertexBuffer[1].Position);
+            Test->TestTrue(TEXT("Ring follows the actual lighting boundary"),
+                FMath::IsNearlyEqual(FVector::Dist2D(Midpoint, Origin), OuterRingRadius, 1.0));
         }
 
         auto* Probe = World->SpawnActor<AActor>();
@@ -320,7 +320,7 @@ private:
         Light->Tick(2.f);
         Test->TestTrue(TEXT("Turning the Capitol light preserves its downward pitch"),
             FMath::IsNearlyEqual(Light->SpotLight->GetComponentRotation().Pitch, StartingRotation.Pitch, 0.01));
-        Test->TestTrue(TEXT("The coverage outline disappears after the light stops turning"), Ring && !Ring->IsVisible());
+        Test->TestTrue(TEXT("The coverage outline stays visible while aim is held"), Ring && Ring->IsVisible());
         if (BeamVisual)
             Test->TestTrue(TEXT("Visible light shaft follows the spotlight as it rotates"),
                 BeamVisual->GetForwardVector().Equals(Light->SpotLight->GetForwardVector()));

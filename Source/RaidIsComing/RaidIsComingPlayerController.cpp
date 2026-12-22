@@ -9,6 +9,7 @@
 #include "Lighting/SearchlightCameraOffset.h"
 #include "Components/StaticMeshComponent.h"
 #include "Camera/PlayerCameraManager.h"
+#include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/PlayerStart.h"
 #include "Engine/PlayerStartPIE.h"
@@ -55,6 +56,7 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Images/SImage.h"
 #include "Brushes/SlateNoResource.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SConstraintCanvas.h"
@@ -94,45 +96,82 @@ void ARaidIsComingPlayerController::OpenPauseMenu(FText Title, bool bCanResume)
         return;
     }
 
+    static const FLinearColor Ink = FLinearColor::FromSRGBColor(FColor(24, 19, 13));
+    static const FLinearColor Paper = FLinearColor::FromSRGBColor(FColor(194, 155, 109));
+    static const FSlateRoundedBoxBrush PanelBrush(Paper, 0.f, Ink, 3.f);
+    static const FButtonStyle PauseButtonStyle = FButtonStyle()
+        .SetNormal(FSlateRoundedBoxBrush(Paper, 24.f, Ink, 3.f))
+        .SetHovered(FSlateRoundedBoxBrush(Paper * FLinearColor(0.85f, 0.85f, 0.85f), 24.f, Ink, 3.f))
+        .SetPressed(FSlateRoundedBoxBrush(Paper * FLinearColor(0.73f, 0.73f, 0.73f), 24.f, Ink, 3.f))
+        .SetNormalPadding(FMargin(0))
+        .SetPressedPadding(FMargin(0));
     TSharedRef<SVerticalBox> Items = SNew(SVerticalBox);
-    auto AddButton = [this, &Items](FText Label, FOnClicked Action)
+    auto AddButton = [this, &Items](FText Label, FOnClicked Action, float Width = 340.f)
     {
-        Items->AddSlot().AutoHeight().Padding(0, 4)
+        Items->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(0, 9)
         [
-            SNew(SButton)
-            .ButtonStyle(&FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("NoBorder"))
-            .HAlign(HAlign_Center).ContentPadding(FMargin(16, 8))
-            .Text(Label).OnClicked(FOnClicked::CreateWeakLambda(this, [this, Action]()
-            {
-                RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::Click);
-                return Action.Execute();
-            }))
+            SNew(SBox).WidthOverride(Width).HeightOverride(72.f)
+            [
+                SNew(SButton).ButtonStyle(&PauseButtonStyle)
+                .HAlign(HAlign_Center).VAlign(VAlign_Center)
+                .OnClicked(FOnClicked::CreateWeakLambda(this, [this, Action]()
+                {
+                    RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::Click);
+                    return Action.Execute();
+                }))
+                [
+                    SNew(STextBlock).Text(Label).ColorAndOpacity(Ink)
+                    .Font(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 28))
+                ]
+            ]
         ];
     };
-    AddButton(NSLOCTEXT("Pause", "Restart", "Перезапустить уровень"), FOnClicked::CreateWeakLambda(this, [this]()
+    if (!Title.IsEmpty())
+    {
+        Items->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(0, 0, 0, 12)
+        [
+            SNew(STextBlock).Text(Title).ColorAndOpacity(Ink)
+            .AutoWrapText(true).Justification(ETextJustify::Center)
+        ];
+    }
+    AddButton(NSLOCTEXT("Pause", "RestartArtwork", "ПЕРЕЗАГРУЗИТЬ"), FOnClicked::CreateWeakLambda(this, [this]()
     {
         RemovePauseMenu();
         RICLevelTravel::RestartCurrentLevel(this);
         return FReply::Handled();
     }));
-    AddButton(NSLOCTEXT("Pause", "Menu", "Выйти в меню"), FOnClicked::CreateWeakLambda(this, [this]()
+    AddButton(NSLOCTEXT("Pause", "MenuArtwork", "ВЫЙТИ В МЕНЮ"), FOnClicked::CreateWeakLambda(this, [this]()
     {
         RemovePauseMenu();
         RICLevelTravel::OpenMainMenu(this);
         return FReply::Handled();
     }));
-    AddButton(NSLOCTEXT("Pause", "Quit", "Выйти из игры"), FOnClicked::CreateWeakLambda(this, [this]()
+    AddButton(NSLOCTEXT("Pause", "QuitArtwork", "ВЫЙТИ ИЗ ИГРЫ"), FOnClicked::CreateWeakLambda(this, [this]()
     {
         UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false);
         return FReply::Handled();
     }));
 
+    if (bCanResume)
+    {
+        AddButton(NSLOCTEXT("Pause", "ResumeArtwork", "ВЕРНУТЬСЯ В ИГРУ"), FOnClicked::CreateWeakLambda(this, [this]()
+        {
+            ResumeFromPause();
+            return FReply::Handled();
+        }), 398.f);
+    }
+
     TSharedRef<SPausePanel> Panel = SNew(SPausePanel)
         .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
         .BorderBackgroundColor(FLinearColor::Transparent)
+        .Visibility(EVisibility::SelfHitTestInvisible)
         .HAlign(HAlign_Center).VAlign(VAlign_Center)
         [
-            SNew(SBox).WidthOverride(260)[Items]
+            SNew(SBox).WidthOverride(552.f)
+            [
+                SNew(SBorder).BorderImage(&PanelBrush).Padding(FMargin(42.f, 34.f))
+                [Items]
+            ]
         ];
     if (bCanResume)
         Panel->Resume.BindUObject(this, &ThisClass::ResumeFromPause);
@@ -161,12 +200,24 @@ void ARaidIsComingPlayerController::ResumeFromPause()
     if (SetPause(false))
     {
         RemovePauseMenu();
-        SetGameplayInputMode(LightBuildMenu.IsValid() || BuildMenuWidget || StartAttackButton.IsValid());
+        SetGameplayInputMode(LightBuildMenu.IsValid() || BarrierBuildMenu.IsValid() ||
+            BuildMenuWidget || StartAttackButton.IsValid());
     }
 }
 
 ARaidIsComingPlayerController::ARaidIsComingPlayerController()
 {
+    static ConstructorHelpers::FObjectFinder<UTexture2D> Wall(TEXT("/Game/Assets/UI/Wall.Wall"));
+    if (Wall.Succeeded())
+    {
+        const FIntPoint SourceSize = Wall.Object->GetImportedSize();
+        constexpr float IconHeight = 120.f;
+        BarrierBuildIcon.SetResourceObject(Wall.Object);
+        BarrierBuildIcon.DrawAs = ESlateBrushDrawType::Image;
+        BarrierBuildIcon.SetImageSize(FVector2D(
+            IconHeight * FMath::Max(1, SourceSize.X) / FMath::Max(1, SourceSize.Y), IconHeight));
+    }
+
     static ConstructorHelpers::FObjectFinder<UTexture2D> Projector(TEXT("/Game/UI/Projector.Projector"));
     if (Projector.Succeeded())
     {
@@ -213,6 +264,21 @@ void ARaidIsComingPlayerController::BeginPlay()
 
     if (IsLocalPlayerController())
     {
+        if (!LightCameraOffset.IsValid() && PlayerCameraManager)
+            LightCameraOffset = Cast<USearchlightCameraOffset>(
+                PlayerCameraManager->AddNewCameraModifier(USearchlightCameraOffset::StaticClass()));
+        if (LightCameraOffset.IsValid())
+        {
+            for (TActorIterator<ARICBuilding> It(GetWorld()); It; ++It)
+            {
+                if (It->BuildingType == ERICBuildingType::Capitol)
+                {
+                    LightCameraOffset->SetHomeTarget(It->GetActorLocation());
+                    break;
+                }
+            }
+        }
+
         if (UGameViewportSubsystem* Viewport = UGameViewportSubsystem::Get())
         {
             Viewport->OnWidgetAdded.AddUObject(this, &ThisClass::HandleTrainingWidgetAdded);
@@ -445,16 +511,6 @@ void ARaidIsComingPlayerController::OnConstructionClick()
         HandleMenuCancelled();
         return;
     }
-    if (bBarrierPreview)
-    {
-        if (ConstructionComponent->TryPlacePreview())
-        {
-            bConstructionModeActive = false;
-            bBarrierPreview = false;
-            ConstructionComponent->SetPreviewHighlightTarget(nullptr);
-        }
-        return;
-    }
     OpenBuildMenu();
 }
 
@@ -500,6 +556,10 @@ void ARaidIsComingPlayerController::SetupInputComponent()
         this,
         &ARaidIsComingPlayerController::CancelBuildingPreview
     ).bConsumeInput = false;
+    InputComponent->BindKey(EKeys::MouseScrollUp, IE_Pressed, this,
+        &ARaidIsComingPlayerController::ZoomCameraIn);
+    InputComponent->BindKey(EKeys::MouseScrollDown, IE_Pressed, this,
+        &ARaidIsComingPlayerController::ZoomCameraOut);
 
     // RMB также используется для поворота камеры.
     if (!SetDestinationClickAction || !DefaultMappingContext)
@@ -509,12 +569,6 @@ void ARaidIsComingPlayerController::SetupInputComponent()
             IE_Pressed,
             this,
             &ARaidIsComingPlayerController::OnMouseInputStarted
-        ).bConsumeInput = false;
-        InputComponent->BindKey(
-            EKeys::LeftMouseButton,
-            IE_Released,
-            this,
-            &ARaidIsComingPlayerController::OnSetDestinationReleased
         ).bConsumeInput = false;
     }
 
@@ -658,38 +712,26 @@ void ARaidIsComingPlayerController::OnMouseInputStarted()
             return;
         }
 
-        if (!Target && (BuildMenuWidget || bConstructionModeActive || ConstructionComponent->IsBuildingMode()))
+        if (auto* Passage = Cast<ARICPassage>(Target))
+        {
+            CancelBuildingPreview();
+            OpenBarrierBuildMenu(*Passage);
+            if (BarrierBuildMenu.IsValid())
+            {
+                StopMovement();
+                RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::GreenZone);
+            }
+            bSuppressDestinationUntilRelease = true;
+            return;
+        }
+
+        if (BuildMenuWidget || BarrierBuildMenu.IsValid() || bConstructionModeActive ||
+            ConstructionComponent->IsBuildingMode())
         {
             CancelBuildingPreview();
             bSuppressDestinationUntilRelease = true;
             return;
         }
-
-        if (Target && (!bBarrierPreview || !ConstructionComponent->IsBuildingMode()))
-        {
-            CancelBuildingPreview();
-            ConstructionComponent->SetPreviewHighlightTarget(Target);
-            StartBarrierPreview();
-            if (bConstructionModeActive)
-            {
-                if (ConstructionComponent->HasValidZonePosition())
-                {
-                    RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::GreenZone);
-                }
-                return;
-            }
-            bBarrierPreview = false;
-            ConstructionComponent->SetPreviewHighlightTarget(nullptr);
-        }
-        else if (Target && bBarrierPreview)
-        {
-            ConstructionComponent->SetPreviewHighlightTarget(Target);
-        }
-    }
-    if (bBarrierPreview && bConstructionModeActive)
-    {
-        OnConstructionClick();
-        return;
     }
 
     if (SetDestinationClickAction && DefaultMappingContext)
@@ -698,8 +740,20 @@ void ARaidIsComingPlayerController::OnMouseInputStarted()
     }
     else
     {
-        OnInputStarted();
+        bSuppressDestinationUntilRelease = false;
     }
+}
+
+void ARaidIsComingPlayerController::ZoomCameraIn()
+{
+    if (USpringArmComponent* Boom = GetPawn() ? GetPawn()->FindComponentByClass<USpringArmComponent>() : nullptr)
+        Boom->TargetArmLength = FMath::Max(500.f, Boom->TargetArmLength - 100.f);
+}
+
+void ARaidIsComingPlayerController::ZoomCameraOut()
+{
+    if (USpringArmComponent* Boom = GetPawn() ? GetPawn()->FindComponentByClass<USpringArmComponent>() : nullptr)
+        Boom->TargetArmLength = FMath::Min(1600.f, Boom->TargetArmLength + 100.f);
 }
 
 void ARaidIsComingPlayerController::CancelBuildingPreview()
@@ -709,12 +763,12 @@ void ARaidIsComingPlayerController::CancelBuildingPreview()
         return;
     }
     CloseLightMenu();
+    CloseBarrierBuildMenu();
     if (BuildMenuWidget)
     {
         CloseBuildMenu();
     }
     bConstructionModeActive = false;
-    bBarrierPreview = false;
     if (ConstructionComponent)
     {
         ConstructionComponent->CancelPreview();
@@ -848,7 +902,6 @@ void ARaidIsComingPlayerController::UpdateCachedDestination()
 }
 void ARaidIsComingPlayerController::StartArcherTowerPreview()
 {
-    bBarrierPreview = false;
     StartTowerPreview(ArcherTowerClass);
 }
 
@@ -885,11 +938,75 @@ void ARaidIsComingPlayerController::StartTowerPreview(
         bSuppressDestinationUntilRelease = true;
     }
 }
-void ARaidIsComingPlayerController::StartBarrierPreview()
+void ARaidIsComingPlayerController::OpenBarrierBuildMenu(ARICPassage& Passage)
 {
-    CloseBuildMenu();
-    bBarrierPreview = true;
-    StartTowerPreview(BarrierClass);
+    auto* Viewport = GetWorld()->GetGameViewport();
+    if (!Viewport || !BarrierBuildIcon.GetResourceObject() || !BarrierClass) return;
+
+    CloseBarrierBuildMenu();
+    BarrierBuildPassage = &Passage;
+    Passage.SetHighlighted(true);
+    const TWeakObjectPtr<ARICPassage> Site = BarrierBuildPassage;
+    const int32 Cost = BarrierClass.GetDefaultObject()->GetConstructionCost();
+    const FVector2D Size = BarrierBuildIcon.GetImageSize();
+    const auto CanAfford = [this, Cost]() { return MoneyComponent && MoneyComponent->CanAfford(Cost); };
+    static const FButtonStyle IconStyle = FButtonStyle()
+        .SetNormal(FSlateNoResource()).SetHovered(FSlateNoResource()).SetPressed(FSlateNoResource())
+        .SetNormalPadding(FMargin(0.f)).SetPressedPadding(FMargin(0.f));
+
+    BarrierBuildMenu = SNew(SConstraintCanvas)
+        .Visibility(EVisibility::SelfHitTestInvisible)
+        + SConstraintCanvas::Slot()
+        .Alignment(FVector2D::ZeroVector)
+        .AutoSize(true)
+        .Offset_Lambda([this, Site, Size]()
+        {
+            FVector2D Point;
+            if (!Site.IsValid() || !UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(
+                this, Site->GetActorLocation(), Point, false))
+            {
+                return FMargin(-Size.X, -Size.Y, 0.f, 0.f);
+            }
+            const FVector2D View = UWidgetLayoutLibrary::GetViewportWidgetGeometry(this).GetLocalSize();
+            return FMargin(
+                FMath::Clamp(Point.X - Size.X * 0.5, 0.0, FMath::Max(0.0, View.X - Size.X)),
+                FMath::Clamp(Point.Y - Size.Y, 0.0, FMath::Max(0.0, View.Y - Size.Y)), 0.f, 0.f);
+        })
+        [
+            SNew(SButton)
+            .ButtonStyle(&IconStyle)
+            .IsFocusable(false)
+            .ContentPadding(0.f)
+            .OnClicked(FOnClicked::CreateWeakLambda(this, [this, Site, CanAfford]()
+            {
+                if (CanAfford() && Site.IsValid() && ConstructionComponent->TryPlaceBarrierAtPassage(Site.Get(), BarrierClass))
+                {
+                    CancelBuildingPreview();
+                }
+                return FReply::Handled();
+            }))
+            [
+                SNew(SImage).Image(&BarrierBuildIcon)
+                .ColorAndOpacity_Lambda([CanAfford]()
+                {
+                    return FLinearColor(1.f, 1.f, 1.f, CanAfford() ? 1.f : 0.45f);
+                })
+            ]
+        ];
+    Viewport->AddViewportWidgetContent(BarrierBuildMenu.ToSharedRef(), 10);
+    SetGameplayInputMode(true);
+}
+
+void ARaidIsComingPlayerController::CloseBarrierBuildMenu()
+{
+    if (auto* Passage = BarrierBuildPassage.Get())
+        Passage->SetHighlighted(false);
+    BarrierBuildPassage.Reset();
+    if (!BarrierBuildMenu.IsValid()) return;
+    if (auto* Viewport = GetWorld()->GetGameViewport())
+        Viewport->RemoveViewportWidgetContent(BarrierBuildMenu.ToSharedRef());
+    BarrierBuildMenu.Reset();
+    SetGameplayInputMode(LightBuildMenu.IsValid() || BuildMenuWidget || StartAttackButton.IsValid());
 }
 
 void ARaidIsComingPlayerController::RegisterStartAttackButton(URICStartAttackButton* Button)
@@ -945,7 +1062,7 @@ void ARaidIsComingPlayerController::HandleStartAttackClicked()
 void ARaidIsComingPlayerController::HandleWaveStarted(int32)
 {
     ClearStartAttackButton();
-    if (!BuildMenuWidget && !LightBuildMenu.IsValid())
+    if (!BuildMenuWidget && !LightBuildMenu.IsValid() && !BarrierBuildMenu.IsValid())
     {
         SetGameplayInputMode(false);
     }
@@ -1169,6 +1286,7 @@ void ARaidIsComingPlayerController::EndPlay(const EEndPlayReason::Type EndPlayRe
     }
     ClearStartAttackButton();
     CloseLightMenu();
+    CloseBarrierBuildMenu();
     CloseBuildMenu();
     RemovePauseMenu();
     Super::EndPlay(EndPlayReason);

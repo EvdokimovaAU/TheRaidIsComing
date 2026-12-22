@@ -1,6 +1,7 @@
 #include "UI/RICAudioSettingsSubsystem.h"
 
 #include "AudioDevice.h"
+#include "Components/AudioComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/SaveGame.h"
 #include "Kismet/GameplayStatics.h"
@@ -59,6 +60,8 @@ void URICAudioSettingsSubsystem::OnWorldBeginPlay(UWorld& World)
     }
 
     USoundClass* Music = LoadObject<USoundClass>(nullptr, MusicClassPath);
+    if (USoundMix* Mix = LoadObject<USoundMix>(nullptr, MixPath))
+        UGameplayStatics::SetBaseSoundMix(&World, Mix);
     if (USaveGame* Save = UGameplayStatics::LoadGameFromSlot(TEXT("SaveSound"), 0))
     {
         USoundMix* Mix = LoadObject<USoundMix>(nullptr, MixPath);
@@ -69,7 +72,6 @@ void URICAudioSettingsSubsystem::OnWorldBeginPlay(UWorld& World)
             const float MasterVolume = ReadVolume(*Save, TEXT("MasterVolume"));
             const float MusicVolume = ReadVolume(*Save, TEXT("MusicVolume"));
             const float EffectsVolume = ReadVolume(*Save, TEXT("SFXVolume"));
-            UGameplayStatics::SetBaseSoundMix(&World, Mix);
             UGameplayStatics::SetSoundMixClassOverride(&World, Mix, Master, MasterVolume, 1.0f, 0.0f, true);
             UGameplayStatics::SetSoundMixClassOverride(&World, Mix, Music, MusicVolume, 1.0f, 0.0f, false);
             UGameplayStatics::SetSoundMixClassOverride(&World, Mix, Effects, EffectsVolume, 1.0f, 0.0f, false);
@@ -81,6 +83,22 @@ void URICAudioSettingsSubsystem::OnWorldBeginPlay(UWorld& World)
     if (BackgroundMusic)
     {
         const bool bInMainMenu = UGameplayStatics::GetCurrentLevelName(&World) == TEXT("Main_Menu");
-        UGameplayStatics::SpawnSound2D(&World, BackgroundMusic, bInMainMenu ? 0.5f : 0.3f);
+        if (UAudioComponent* Track = UGameplayStatics::CreateSound2D(
+            &World, BackgroundMusic, bInMainMenu ? 0.5f : 0.3f))
+        {
+            Track->SoundClassOverride = Music;
+            Track->bIsUISound = true;
+            Track->Play();
+        }
     }
+}
+
+void URICAudioSettingsSubsystem::PreviewMusicVolume(float Value)
+{
+    if (!FMath::IsFinite(Value)) return;
+    USoundClass* Music = LoadObject<USoundClass>(nullptr, MusicClassPath);
+    USoundMix* Mix = LoadObject<USoundMix>(nullptr, MixPath);
+    if (Music && Mix)
+        UGameplayStatics::SetSoundMixClassOverride(this, Mix, Music,
+            FMath::Clamp(Value, 0.f, 1.f), 1.f, 0.f, false);
 }

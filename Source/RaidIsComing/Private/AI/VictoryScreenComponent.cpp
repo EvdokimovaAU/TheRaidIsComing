@@ -2,6 +2,7 @@
 #include "AI/VictoryScreenComponent.h"
 
 #include "AI/WaveManager.h"
+#include "AI/EnemyAI.h"
 #include "RICLevelTravel.h"
 #include "Construction/RICBuilding.h"
 
@@ -9,8 +10,10 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
 #include "Components/ButtonSlot.h"
-#include "Components/Image.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/SizeBox.h"
 #include "Engine/AssetManager.h"
+#include "Engine/GameInstance.h"
 #include "Engine/StreamableManager.h"
 #include "Engine/Texture2D.h"
 #include "UObject/ConstructorHelpers.h"
@@ -82,6 +85,7 @@ void UVictoryScreenComponent::EndPlay(
         );
     }
 
+    GetWorld()->GetTimerManager().ClearTimer(VictoryPresentationTimer);
     VictoryWidgetPreload.Reset();
     Super::EndPlay(EndPlayReason);
 }
@@ -93,17 +97,34 @@ void UVictoryScreenComponent::HandleAllWavesCompleted()
         return;
     }
 
-    if (!IsValid(Capitol))
+    if (!IsValid(Capitol) || !Capitol->IsAlive())
     {
-        UE_LOG(LogTemp, Error,
-            TEXT("[Victory] Capitol reference is not assigned"));
+        UE_LOG(LogTemp, Warning, TEXT("[Victory] Capitol missing or destroyed. Victory cancelled"));
         return;
     }
 
-    if (!Capitol->IsAlive() || Capitol->CurrentHP <= 0.0f)
+    if (auto* GameInstance = GetWorld()->GetGameInstance())
     {
-        UE_LOG(LogTemp, Warning,
-            TEXT("[Victory] Capitol destroyed. Victory cancelled"));
+        if (auto* Progress = GameInstance->GetSubsystem<URICCampaignProgress>())
+        {
+            Progress->CompleteLevel(UGameplayStatics::GetCurrentLevelName(this));
+        }
+    }
+
+    // The victory screen pauses the world. Let the last death finish first.
+    float RemainingPresentation = 0.f;
+    for (TActorIterator<AEnemyAI> Enemy(GetWorld()); Enemy; ++Enemy)
+    {
+        if (!Enemy->IsAlive())
+        {
+            RemainingPresentation = FMath::Max(RemainingPresentation, Enemy->GetLifeSpan());
+        }
+    }
+
+    if (RemainingPresentation > 0.f)
+    {
+        GetWorld()->GetTimerManager().SetTimer(VictoryPresentationTimer, this,
+            &UVictoryScreenComponent::HandleAllWavesCompleted, RemainingPresentation, false);
         return;
     }
 
@@ -167,31 +188,45 @@ void UVictoryScreenComponent::ShowVictory()
         {
             VictoryWidget->ForceLayoutPrepass();
             auto* Menu = Cast<UButton>(VictoryWidget->GetWidgetFromName(TEXT("ToMenu")));
-            const FVector2D Size = Menu ? Menu->GetDesiredSize() : FVector2D(476, 109);
-            Button->SetVisibility(ESlateVisibility::Visible);
-            auto* Image = VictoryWidget->WidgetTree->ConstructWidget<UImage>();
-            FSlateBrush Artwork;
-            Artwork.SetResourceObject(NextLevelTexture);
-            Artwork.SetImageSize(Size);
-            Image->SetBrush(Artwork);
-            Image->SetVisibility(ESlateVisibility::HitTestInvisible);
-            FButtonStyle Style = Button->GetStyle();
-            for (FSlateBrush* Brush : { &Style.Normal, &Style.Hovered, &Style.Pressed })
+            FVector2D Size = Menu ? Menu->GetDesiredSize() : FVector2D(476, 109);
+            if (Menu)
             {
-                Brush->SetResourceObject(nullptr);
-                Brush->DrawAs = ESlateBrushDrawType::NoDrawType;
-                Brush->TintColor = FLinearColor::White;
-                Brush->SetImageSize(Size);
+                const auto* MenuSlot = Cast<UCanvasPanelSlot>(Menu->Slot);
+                auto* NextSlot = Cast<UCanvasPanelSlot>(Button->Slot);
+                if (MenuSlot && NextSlot && !MenuSlot->GetAutoSize())
+                {
+                    Size = MenuSlot->GetSize();
+                    NextSlot->SetSize(Size);
+                }
             }
+            Button->SetVisibility(ESlateVisibility::Visible);
+            auto* Sizing = VictoryWidget->WidgetTree->ConstructWidget<USizeBox>();
+            Sizing->SetWidthOverride(Size.X);
+            Sizing->SetHeightOverride(Size.Y);
+            Sizing->SetVisibility(ESlateVisibility::HitTestInvisible);
+
+            FButtonStyle Style = Menu ? Menu->GetStyle() : Button->GetStyle();
+            const auto MakeArtwork = [&](float Brightness)
+            {
+                FSlateBrush Brush;
+                Brush.SetResourceObject(NextLevelTexture);
+                Brush.DrawAs = ESlateBrushDrawType::Image;
+                Brush.SetImageSize(Size);
+                Brush.TintColor = FLinearColor(Brightness, Brightness, Brightness);
+                return Brush;
+            };
+            Style.SetNormal(MakeArtwork(1.f));
+            Style.SetHovered(MakeArtwork(0.82f));
+            Style.SetPressed(MakeArtwork(0.70f));
             Style.NormalPadding = Style.PressedPadding = FMargin(0);
-            if (auto* Slot = Cast<UButtonSlot>(Button->SetContent(Image)))
+            if (auto* Slot = Cast<UButtonSlot>(Button->SetContent(Sizing)))
             {
                 Slot->SetPadding(FMargin(0));
                 Slot->SetHorizontalAlignment(HAlign_Fill);
                 Slot->SetVerticalAlignment(VAlign_Fill);
             }
+            Button->SetBackgroundColor(FLinearColor::White);
             Button->SetStyle(Style);
-
         }
     }
     if (auto* Button = Cast<UButton>(VictoryWidget->GetWidgetFromName(TEXT("ToMenu"))))
@@ -202,9 +237,7 @@ void UVictoryScreenComponent::ShowVictory()
 
     FInputModeUIOnly InputMode;
 
-    auto* FocusButton = Cast<UButton>(VictoryWidget->GetWidgetFromName(TEXT("NextLevel")));
-    if (!FocusButton || !FocusButton->GetIsEnabled() || !FocusButton->IsVisible())
-        FocusButton = Cast<UButton>(VictoryWidget->GetWidgetFromName(TEXT("ToMenu")));
+    auto* FocusButton = Cast<UButton>(VictoryWidget->GetWidgetFromName(TEXT("ToMenu")));
     if (FocusButton) InputMode.SetWidgetToFocus(FocusButton->TakeWidget());
 
     InputMode.SetLockMouseToViewportBehavior(

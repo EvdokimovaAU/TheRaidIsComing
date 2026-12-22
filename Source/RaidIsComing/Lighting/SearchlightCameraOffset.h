@@ -11,8 +11,9 @@ class RAIDISCOMING_API USearchlightCameraOffset : public UCameraModifier
 {
     GENERATED_BODY()
 public:
+    void SetHomeTarget(FVector Target) { HomeTarget = Target; FocusTarget = Target; }
     void CenterOn(FVector Target) { FocusTarget = Target; }
-    void ClearOffset() { FocusTarget.Reset(); }
+    void ClearOffset() { FocusTarget = HomeTarget; }
 
     virtual bool ModifyCamera(float DeltaTime, FMinimalViewInfo& POV) override
     {
@@ -28,4 +29,5 @@ public:
     }
 private:
     TOptional<FVector> FocusTarget;
+    TOptional<FVector> HomeTarget;
 };

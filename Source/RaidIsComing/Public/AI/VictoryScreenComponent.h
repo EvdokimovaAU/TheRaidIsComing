@@ -2,6 +2,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "TimerManager.h"
 #include "Components/ActorComponent.h"
 #include "VictoryScreenComponent.generated.h"
 
@@ -73,6 +74,7 @@ private:
     TObjectPtr<AWaveManager> WaveManager = nullptr;
 
     bool bVictoryShown = false;
+    FTimerHandle VictoryPresentationTimer;
 
     UFUNCTION()
     void HandleAllWavesCompleted();

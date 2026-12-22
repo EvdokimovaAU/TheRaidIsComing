@@ -8,6 +8,7 @@
 #include "Styling/SlateBrush.h"
 #include "RaidIsComingPlayerController.generated.h"
 class URICBuildMenuWidget;
+class ARICPassage;
 class ASearchlightZone;
 class USearchlightCameraOffset;
 class URICMoneyComponent;
@@ -81,7 +82,6 @@ protected:
     void OnConstructionClick();
 
     void StartArcherTowerPreview();
-    void StartBarrierPreview();
 
     void StartTowerPreview(TSubclassOf<ARICBuilding> BuildingClass);
     void CancelBuildingPreview();
@@ -90,6 +90,8 @@ protected:
     void OnMouseInputStarted();
     void OnSetDestinationTriggered();
     void OnSetDestinationReleased();
+    void ZoomCameraIn();
+    void ZoomCameraOut();
     void OnTouchTriggered();
     void OnTouchReleased();
 
@@ -106,6 +108,12 @@ private:
     TSharedPtr<class SWidget> LightBuildMenu;
     UPROPERTY()
     FSlateBrush SearchlightBuildIcon;
+    UPROPERTY()
+    FSlateBrush BarrierBuildIcon;
+    TSharedPtr<class SWidget> BarrierBuildMenu;
+    TWeakObjectPtr<ARICPassage> BarrierBuildPassage;
+    void OpenBarrierBuildMenu(ARICPassage& Passage);
+    void CloseBarrierBuildMenu();
     int32 ActiveLightNumber = 1;
     bool HandleLightClick();
     bool HandleLightKey(const FKey& Key);
@@ -165,7 +173,6 @@ private:
     TObjectPtr<URICBuildMenuWidget> BuildMenuWidget;
     TOptional<FVector> PendingBuildPosition;
     bool bConstructionModeActive = false;
-    bool bBarrierPreview = false;
     bool bResolvingBuildMenu = false;
     void OpenBuildMenu();
     void CloseBuildMenu();

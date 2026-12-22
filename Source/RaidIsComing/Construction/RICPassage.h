@@ -8,6 +8,7 @@ class UBoxComponent;
 class UStaticMeshComponent;
 class UMaterialInterface;
 class UArrowComponent;
+class UProceduralMeshComponent;
 class ARICBuilding;
 class ARICPassage;
 
@@ -119,6 +120,12 @@ protected:
 
 private:
 	bool bHighlightRequested = false;
+	bool bHighlightFootprintResolved = false;
+	bool bHasGroundHighlight = false;
+	UPROPERTY(VisibleAnywhere, Category = "Passage|Highlight")
+	TObjectPtr<UProceduralMeshComponent> GroundHighlight;
+	void FitFallbackHighlight();
+	bool BuildGroundHighlight();
 
 	void RefreshHighlight();
 	UFUNCTION()

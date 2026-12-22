@@ -8,29 +8,21 @@
 #include "RICPlacementMath.h"
 #include "RICMoneyComponent.h"
 #include "RICPassage.h"
-#include "AI/EnemyAI.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
-#include "Engine/OverlapResult.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInterface.h"
 
 namespace
 {
-    bool IsBarrierOccupied(const UWorld& World, const UStaticMeshComponent& Mesh, const FTransform& Transform)
+    FTransform GetBarrierMeshTransform(const UStaticMeshComponent& Mesh, const FTransform& Placement)
     {
-        const FBoxSphereBounds Bounds = Mesh.CalcBounds(FTransform::Identity);
-        const FVector Extent = Bounds.BoxExtent * Transform.GetScale3D().GetAbs();
-        TArray<FOverlapResult> Hits;
-        World.OverlapMultiByObjectType(Hits, Transform.TransformPosition(Bounds.Origin),
-            Transform.GetRotation(), FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeBox(Extent));
-        return Hits.ContainsByPredicate([](const FOverlapResult& Hit)
-        {
-            const auto* Enemy = Cast<AEnemyAI>(Hit.GetActor());
-            return IsValid(Enemy) && Enemy->IsAlive();
-        });
+        return FTransform(
+            Placement.GetRotation() * Mesh.GetRelativeRotation().Quaternion(),
+            Placement.GetLocation() + Placement.GetRotation().RotateVector(Mesh.GetRelativeLocation()),
+            Placement.GetScale3D());
     }
 
     const UStaticMeshComponent* GetBuildingMesh(TSubclassOf<ARICBuilding> BuildingClass)
@@ -42,7 +34,8 @@ namespace
 
     FBoxSphereBounds GetMeshBoundsAtScale(const UStaticMeshComponent& Mesh, const FVector& Scale)
     {
-        return Mesh.CalcBounds(FTransform(FQuat::Identity, FVector::ZeroVector, Scale));
+        return Mesh.CalcBounds(FTransform(Mesh.GetRelativeRotation().Quaternion(),
+            Mesh.GetRelativeLocation(), Scale));
     }
 
     // Проекция локального bounding box меша на плоскость XY.
@@ -754,12 +747,30 @@ bool URICConstructionComponent::CanPlaceAt(
 {
     const UWorld* World = GetWorld();
     const ARICBuilding* Defaults = BuildingClass.GetDefaultObject();
-    const UStaticMeshComponent* Mesh = GetBuildingMesh(BuildingClass);
     const URICMoneyComponent* Money = GetOwner()
         ? GetOwner()->FindComponentByClass<URICMoneyComponent>() : nullptr;
-    if (!World || !Defaults || !Mesh || GroundPosition.ContainsNaN()
+    FVector AvailableCenter;
+    if (!World || !Defaults || GroundPosition.ContainsNaN()
         || Defaults->BuildingType == ERICBuildingType::Barrier
-        || !Money || !Money->CanAfford(Defaults->GetConstructionCost()))
+        || !Money || !Money->CanAfford(Defaults->GetConstructionCost())
+        || !FindAvailablePlacementPosition(BuildingClass, GroundPosition, AvailableCenter))
+    {
+        return false;
+    }
+
+    return true;
+}
+
+bool URICConstructionComponent::FindAvailablePlacementPosition(
+    TSubclassOf<ARICBuilding> BuildingClass,
+    const FVector& WantedCenter,
+    FVector& OutCenter) const
+{
+    const UWorld* World = GetWorld();
+    const ARICBuilding* Defaults = BuildingClass.GetDefaultObject();
+    const UStaticMeshComponent* Mesh = GetBuildingMesh(BuildingClass);
+    if (!World || !Defaults || !Mesh || WantedCenter.ContainsNaN()
+        || Defaults->BuildingType == ERICBuildingType::Barrier)
     {
         return false;
     }
@@ -773,31 +784,46 @@ bool URICConstructionComponent::CanPlaceAt(
         return false;
     }
 
-    const FVector Location = GroundPosition - Bounds.Origin
-        + FVector(0.0, 0.0, Bounds.BoxExtent.Z);
-    if (HasBuildingOverlap(Mesh, FTransform(FQuat::Identity, Location, Scale)))
-    {
-        return false;
-    }
-
+    double BestDistanceSquared = TNumericLimits<double>::Max();
+    bool bFound = false;
     for (TActorIterator<ARICBuildZone> It(World); It; ++It)
     {
         const ARICBuildZone* Zone = *It;
+        AActor* HighlightTarget = PreviewHighlightTarget.Get();
         if (!Zone->IsBuildingAllowed(Defaults->BuildingType)
-            || (!PreviewHighlightTarget.IsExplicitlyNull() && PreviewHighlightTarget.Get() != Zone)
-            || !FMath::IsNearlyEqual(Zone->GetActorLocation().Z, GroundPosition.Z, 0.01))
+            || (IsValid(HighlightTarget) && HighlightTarget != Zone)
+            || !FMath::IsNearlyEqual(Zone->GetActorLocation().Z, WantedCenter.Z, 0.01))
         {
             continue;
         }
 
-        FVector ValidCenter;
-        if (FindPositionInZone(*Zone, HalfSize, GroundPosition, ValidCenter)
-            && FVector2D(ValidCenter).Equals(FVector2D(GroundPosition), 0.01))
+        FVector CandidateCenter;
+        if (!FindPositionInZone(*Zone, HalfSize, WantedCenter, CandidateCenter))
+            continue;
+
+        // Keep the saved cursor point for ordinary towers. Mage towers can use
+        // a nearby valid center because their larger footprint often reaches
+        // a build-zone edge even when there is still room a few units inward.
+        if (Defaults->BuildingType != ERICBuildingType::MageTower
+            && !FVector2D(CandidateCenter).Equals(FVector2D(WantedCenter), 0.01))
         {
-            return true;
+            continue;
+        }
+
+        const FVector Location = CandidateCenter - Bounds.Origin
+            + FVector(0.0, 0.0, Bounds.BoxExtent.Z);
+        if (HasBuildingOverlap(Mesh, FTransform(FQuat::Identity, Location, Scale)))
+            continue;
+
+        const double DistanceSquared = FVector::DistSquared2D(CandidateCenter, WantedCenter);
+        if (DistanceSquared < BestDistanceSquared)
+        {
+            BestDistanceSquared = DistanceSquared;
+            OutCenter = CandidateCenter;
+            bFound = true;
         }
     }
-    return false;
+    return bFound;
 }
 
 bool URICConstructionComponent::TryPlaceAt(
@@ -807,8 +833,12 @@ bool URICConstructionComponent::TryPlaceAt(
     {
         return false;
     }
+    FVector PlacementCenter;
+    if (!FindAvailablePlacementPosition(BuildingClass, GroundPosition, PlacementCenter))
+        return false;
+
     TGuardValue<TOptional<FVector>> FixedPositionGuard(
-        FixedGroundPosition, TOptional<FVector>(GroundPosition));
+        FixedGroundPosition, TOptional<FVector>(PlacementCenter));
     if (!StartPreview(BuildingClass))
     {
         return RejectPlacement(NSLOCTEXT("Construction", "PreviewFailed", "Не удалось создать предпросмотр сооружения."));
@@ -825,6 +855,148 @@ bool URICConstructionComponent::RejectPlacement(const FText& Reason)
     return false;
 }
 
+bool URICConstructionComponent::TryPlaceBarrierAtPassage(
+    ARICPassage* Passage, TSubclassOf<ARICBuilding> BuildingClass)
+{
+    UWorld* World = GetWorld();
+    const ARICBuilding* Defaults = BuildingClass.GetDefaultObject();
+    URICMoneyComponent* Money = GetOwner()
+        ? GetOwner()->FindComponentByClass<URICMoneyComponent>()
+        : nullptr;
+
+    if (!World || !IsValid(Passage) || Passage->GetWorld() != World || !Passage->IsOpen()
+        || !Defaults || !IsValid(Money)
+        || Defaults->BuildingType != ERICBuildingType::Barrier)
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("Barrier rejected: select an available passage and check the barrier class/money component."));
+        return RejectPlacement(NSLOCTEXT("Construction", "BarrierPassage", "Выберите свободный проход для преграды."));
+    }
+
+    FTransform PlacementTransform;
+    if (!GetBarrierPlacementTransform(*Passage, BuildingClass, PlacementTransform))
+        return RejectPlacement(NSLOCTEXT("Construction", "BarrierFit", "Преграда не помещается в выбранном проходе."));
+
+    const UStaticMeshComponent* BarrierMesh = GetBuildingMesh(BuildingClass);
+    if (!BarrierMesh)
+        return false;
+    const FTransform FenceTransform = GetBarrierMeshTransform(*BarrierMesh, PlacementTransform);
+
+    const int32 Cost = Defaults->GetConstructionCost();
+    if (!Money->CanAfford(Cost))
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("Barrier rejected: cost %d, balance %d."),
+            Cost, Money->CurrentMoney);
+        return RejectPlacement(NSLOCTEXT("Construction", "Rejected2", "Не хватает золота."));
+    }
+
+    FActorSpawnParameters SpawnParams;
+    SpawnParams.Owner = GetOwner();
+    SpawnParams.SpawnCollisionHandlingOverride =
+        ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    SpawnParams.TransformScaleMethod = ESpawnActorScaleMethod::OverrideRootScale;
+
+    ARICBuilding* Barrier = World->SpawnActor<ARICBuilding>(
+        BuildingClass.Get(),
+        FenceTransform,
+        SpawnParams);
+
+    if (!IsValid(Barrier) || Barrier->IsActorBeingDestroyed())
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("Barrier rejected: could not spawn barrier."));
+        return RejectPlacement(NSLOCTEXT("Construction", "BarrierSpawn", "Не удалось возвести преграду."));
+    }
+
+    UStaticMeshComponent* Mesh = Barrier->BuildingMesh.Get();
+    if (!IsValid(Passage) || Passage->IsActorBeingDestroyed()
+        || !Passage->IsOpen() || !IsValid(Money)
+        || Barrier->BuildingType != ERICBuildingType::Barrier
+        || !Mesh || !Mesh->GetStaticMesh())
+    {
+        Barrier->Destroy();
+        UE_LOG(LogTemp, Warning,
+            TEXT("Barrier rejected: passage or spawned barrier is no longer valid."));
+        return RejectPlacement(NSLOCTEXT("Construction", "BarrierPassage", "Выберите свободный проход для преграды."));
+    }
+
+    // Blueprint мог изменить меш при создании.
+    // Проверяем реальные размеры в координатах прохода:
+    // так поворот прохода вокруг Z не мешает проверке границ.
+    const FTransform& PassageTransform = Passage->GetActorTransform();
+    // BuildingMesh is the root, so enforce the same world rotation as the preview.
+    Barrier->SetActorRotation(FenceTransform.GetRotation());
+    FBoxSphereBounds LocalBounds = Mesh->CalcBounds(
+        Mesh->GetComponentTransform().GetRelativeTransform(PassageTransform));
+    if (!LocalBounds.Origin.ContainsNaN() && !LocalBounds.BoxExtent.ContainsNaN())
+    {
+        const FVector AnchorOffset(LocalBounds.Origin.X, LocalBounds.Origin.Y,
+            LocalBounds.Origin.Z - LocalBounds.BoxExtent.Z);
+        Barrier->SetActorLocation(Barrier->GetActorLocation()
+            - PassageTransform.TransformVector(AnchorOffset));
+        LocalBounds = Mesh->CalcBounds(
+            Mesh->GetComponentTransform().GetRelativeTransform(PassageTransform));
+    }
+    const FBoxSphereBounds WorldBounds =
+        Mesh->CalcBounds(Mesh->GetComponentTransform());
+
+    constexpr double Tolerance = 0.01;
+    const bool bFitsPassage =
+        !LocalBounds.Origin.ContainsNaN()
+        && !LocalBounds.BoxExtent.ContainsNaN()
+        && !WorldBounds.Origin.ContainsNaN()
+        && !WorldBounds.BoxExtent.ContainsNaN()
+        && LocalBounds.BoxExtent.X > 0.0
+        && LocalBounds.BoxExtent.Y > 0.0
+        && FMath::Abs(LocalBounds.Origin.X) <= Tolerance
+        && FMath::Abs(LocalBounds.Origin.Y) <= Tolerance
+        && FMath::Abs(LocalBounds.Origin.X) + LocalBounds.BoxExtent.X
+        <= Passage->HalfSize.X + Tolerance
+        && FMath::Abs(LocalBounds.Origin.Y) + LocalBounds.BoxExtent.Y
+        <= Passage->HalfSize.Y + Tolerance
+        && FMath::Abs(LocalBounds.Origin.Z - LocalBounds.BoxExtent.Z)
+        <= Tolerance;
+
+    if (!bFitsPassage || HasBuildingOverlap(Mesh, Mesh->GetComponentTransform(), Barrier))
+    {
+        Barrier->Destroy();
+        UE_LOG(LogTemp, Warning,
+            TEXT("Barrier rejected: spawned mesh does not fit or overlaps another building."));
+        return RejectPlacement(NSLOCTEXT("Construction", "BarrierFit", "Преграда не помещается в выбранном проходе."));
+    }
+
+    // Сначала закрепляем преграду за проходом, затем оплачиваем.
+    // Если оплата не прошла, уничтожение преграды снова откроет проход.
+    if (!Passage->RegisterBarrier(Barrier))
+    {
+        Barrier->Destroy();
+        UE_LOG(LogTemp, Warning,
+            TEXT("Barrier rejected: passage registration failed."));
+        return RejectPlacement(NSLOCTEXT("Construction", "BarrierPassage", "Выберите свободный проход для преграды."));
+    }
+
+    if (!Money->TrySpend(Cost))
+    {
+        Barrier->Destroy();
+        UE_LOG(LogTemp, Warning,
+            TEXT("Barrier rejected: payment failed."));
+        return RejectPlacement(NSLOCTEXT("Construction", "Rejected9", "Не удалось списать золото."));
+    }
+
+    UE_LOG(LogTemp, Log,
+        TEXT("Barrier placed: %s. Passage: %s. Cost: %d. Balance: %d."),
+        *Barrier->GetName(), *Passage->PassageId.ToString(),
+        Cost, Money->CurrentMoney);
+
+    RICSoundEffects::PlayAt(*Barrier, RICSoundEffects::EEffect::Construction);
+    if (Cost > 0)
+    {
+        RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::PaymentForConstruction);
+    }
+    return true;
+}
+
 bool URICConstructionComponent::TryPlacePreview()
 {
     if (bPreviewFrozen || !IsBuildingMode() || !SelectedBuildingClass)
@@ -833,140 +1005,10 @@ bool URICConstructionComponent::TryPlacePreview()
     }
     if (SelectedType == ERICBuildingType::Barrier)
     {
-        // Заново проверяем курсор и доступность прохода в момент клика.
         UpdateBarrierPreviewPosition();
-
-        ARICPassage* Passage = SelectedPassage.Get();
-        UWorld* World = GetWorld();
-        const ARICBuilding* Defaults = SelectedBuildingClass.GetDefaultObject();
-        URICMoneyComponent* Money = GetOwner()
-            ? GetOwner()->FindComponentByClass<URICMoneyComponent>()
-            : nullptr;
-
-        if (!bHasValidZonePosition || !IsValid(Passage) || !World
-            || !Defaults || !IsValid(Money)
-            || Defaults->BuildingType != ERICBuildingType::Barrier)
+        if (!TryPlaceBarrierAtPassage(SelectedPassage.Get(), SelectedBuildingClass))
         {
-            UE_LOG(LogTemp, Warning,
-                TEXT("Barrier rejected: select an available passage and check the barrier class/money component."));
-            return RejectPlacement(NSLOCTEXT("Construction", "BarrierPassage", "Выберите свободный проход для преграды."));
-        }
-
-        const FTransform PlacementTransform = PreviewActor->GetActorTransform();
-
-        const auto* PreviewMesh = PreviewActor->GetStaticMeshComponent();
-        if (IsBarrierOccupied(*World, *PreviewMesh, PlacementTransform))
-            return RejectPlacement(NSLOCTEXT("Construction", "BarrierOccupied", "Проход занят врагом. Дождитесь, пока он освободится."));
-
-        const int32 Cost = Defaults->GetConstructionCost();
-        if (!Money->CanAfford(Cost))
-        {
-            UE_LOG(LogTemp, Warning,
-                TEXT("Barrier rejected: cost %d, balance %d."),
-                Cost, Money->CurrentMoney);
-            return RejectPlacement(NSLOCTEXT("Construction", "Rejected2", "Не хватает золота."));
-        }
-
-        FActorSpawnParameters SpawnParams;
-        SpawnParams.Owner = GetOwner();
-        SpawnParams.SpawnCollisionHandlingOverride =
-            ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-        SpawnParams.TransformScaleMethod = ESpawnActorScaleMethod::OverrideRootScale;
-
-        ARICBuilding* Barrier = World->SpawnActor<ARICBuilding>(
-            SelectedBuildingClass.Get(),
-            PlacementTransform,
-            SpawnParams);
-
-        if (!IsValid(Barrier) || Barrier->IsActorBeingDestroyed())
-        {
-            UE_LOG(LogTemp, Warning,
-                TEXT("Barrier rejected: could not spawn barrier."));
-            return RejectPlacement(NSLOCTEXT("Construction", "BarrierSpawn", "Не удалось возвести преграду."));
-        }
-
-        UStaticMeshComponent* Mesh = Barrier->BuildingMesh.Get();
-        if (!IsValid(Passage) || Passage->IsActorBeingDestroyed()
-            || !Passage->IsOpen() || !IsValid(Money)
-            || Barrier->BuildingType != ERICBuildingType::Barrier
-            || !Mesh || !Mesh->GetStaticMesh())
-        {
-            Barrier->Destroy();
-            UE_LOG(LogTemp, Warning,
-                TEXT("Barrier rejected: passage or spawned barrier is no longer valid."));
-            return RejectPlacement(NSLOCTEXT("Construction", "BarrierPassage", "Выберите свободный проход для преграды."));
-        }
-
-        // Blueprint мог изменить меш при создании.
-        // Проверяем реальные размеры в координатах прохода:
-        // так поворот прохода вокруг Z не мешает проверке границ.
-        const FTransform& PassageTransform = Passage->GetActorTransform();
-        FBoxSphereBounds LocalBounds = Mesh->CalcBounds(
-            Mesh->GetComponentTransform().GetRelativeTransform(PassageTransform));
-        if (!LocalBounds.Origin.ContainsNaN() && !LocalBounds.BoxExtent.ContainsNaN())
-        {
-            const FVector AnchorOffset(LocalBounds.Origin.X, LocalBounds.Origin.Y,
-                LocalBounds.Origin.Z - LocalBounds.BoxExtent.Z);
-            Barrier->SetActorLocation(Barrier->GetActorLocation()
-                - PassageTransform.TransformVector(AnchorOffset));
-            LocalBounds = Mesh->CalcBounds(
-                Mesh->GetComponentTransform().GetRelativeTransform(PassageTransform));
-        }
-        const FBoxSphereBounds WorldBounds =
-            Mesh->CalcBounds(Mesh->GetComponentTransform());
-
-        constexpr double Tolerance = 0.01;
-        const bool bFitsPassage =
-            !LocalBounds.Origin.ContainsNaN()
-            && !LocalBounds.BoxExtent.ContainsNaN()
-            && !WorldBounds.Origin.ContainsNaN()
-            && !WorldBounds.BoxExtent.ContainsNaN()
-            && LocalBounds.BoxExtent.X > 0.0
-            && LocalBounds.BoxExtent.Y > 0.0
-            && FMath::Abs(LocalBounds.Origin.X) <= Tolerance
-            && FMath::Abs(LocalBounds.Origin.Y) <= Tolerance
-            && FMath::Abs(LocalBounds.Origin.X) + LocalBounds.BoxExtent.X
-            <= Passage->HalfSize.X + Tolerance
-            && FMath::Abs(LocalBounds.Origin.Y) + LocalBounds.BoxExtent.Y
-            <= Passage->HalfSize.Y + Tolerance
-            && FMath::Abs(LocalBounds.Origin.Z - LocalBounds.BoxExtent.Z)
-            <= Tolerance;
-
-        if (!bFitsPassage || HasBuildingOverlap(Mesh, Mesh->GetComponentTransform(), Barrier))
-        {
-            Barrier->Destroy();
-            UE_LOG(LogTemp, Warning,
-                TEXT("Barrier rejected: spawned mesh does not fit or overlaps another building."));
-            return RejectPlacement(NSLOCTEXT("Construction", "BarrierFit", "Преграда не помещается в выбранном проходе."));
-        }
-
-        // Сначала закрепляем преграду за проходом, затем оплачиваем.
-        // Если оплата не прошла, уничтожение преграды снова откроет проход.
-        if (!Passage->RegisterBarrier(Barrier))
-        {
-            Barrier->Destroy();
-            UE_LOG(LogTemp, Warning,
-                TEXT("Barrier rejected: passage registration failed."));
-            return RejectPlacement(NSLOCTEXT("Construction", "BarrierPassage", "Выберите свободный проход для преграды."));
-        }
-
-        if (!Money->TrySpend(Cost))
-        {
-            Barrier->Destroy();
-            UE_LOG(LogTemp, Warning,
-                TEXT("Barrier rejected: payment failed."));
-            return RejectPlacement(NSLOCTEXT("Construction", "Rejected9", "Не удалось списать золото."));
-        }
-
-        UE_LOG(LogTemp, Log,
-            TEXT("Barrier placed: %s. Passage: %s. Cost: %d. Balance: %d."),
-            *Barrier->GetName(), *Passage->PassageId.ToString(),
-            Cost, Money->CurrentMoney);
-
-        RICSoundEffects::PlayAt(*Barrier, RICSoundEffects::EEffect::Construction);
-        if (Cost > 0)
-        {
-            RICSoundEffects::PlayUI(this, RICSoundEffects::EEffect::PaymentForConstruction);
+            return false;
         }
         CancelPreview();
         return true;
@@ -1192,16 +1234,17 @@ bool URICConstructionComponent::TryPlacePreview()
 
     return true;
 }
-bool URICConstructionComponent::GetBarrierPreviewTransform(
+bool URICConstructionComponent::GetBarrierPlacementTransform(
     const ARICPassage& Passage,
+    TSubclassOf<ARICBuilding> BuildingClass,
     FTransform& OutTransform) const
 {
-    const UStaticMeshComponent* Mesh = IsBuildingMode() ? PreviewActor->GetStaticMeshComponent() : nullptr;
+    const UStaticMeshComponent* Mesh = GetBuildingMesh(BuildingClass);
     if (!Mesh || !Mesh->GetStaticMesh())
     {
         return false;
     }
-    const FVector Scale = PreviewActor->GetActorScale3D();
+    const FVector Scale = Mesh->GetRelativeScale3D();
     return GetBarrierTransform(Passage, *Mesh, Scale, GetMeshBoundsAtScale(*Mesh, Scale), OutTransform);
 }
 
@@ -1227,13 +1270,19 @@ bool URICConstructionComponent::GetBarrierTransform(
         return false;
     }
 
-    constexpr double Tolerance = 0.001;
-
-    if (Bounds.BoxExtent.X > Passage.HalfSize.X + Tolerance
-        || Bounds.BoxExtent.Y > Passage.HalfSize.Y + Tolerance)
+    if (Bounds.BoxExtent.ContainsNaN() || Passage.HalfSize.ContainsNaN()
+        || Bounds.BoxExtent.X <= 0.0 || Bounds.BoxExtent.Y <= 0.0
+        || Passage.HalfSize.X <= 0.0 || Passage.HalfSize.Y <= 0.0)
     {
         return false;
     }
+
+    // Fit the footprint to this passage while keeping the fence height.
+    const double Fit = FMath::Min3(1.0,
+        Passage.HalfSize.X * 0.99 / Bounds.BoxExtent.X,
+        Passage.HalfSize.Y * 0.99 / Bounds.BoxExtent.Y);
+    const FVector FittedScale = Scale * FVector(Fit, Fit, 1.0);
+    const FBoxSphereBounds FittedBounds = GetMeshBoundsAtScale(Mesh, FittedScale);
 
     const FRotator Rotation(
         0.0,
@@ -1242,13 +1291,13 @@ bool URICConstructionComponent::GetBarrierTransform(
 
     // Смещение центра меша тоже поворачиваем вместе с преградой.
     const FVector RotatedOffset = Rotation.RotateVector(
-        FVector(Bounds.Origin.X, Bounds.Origin.Y, 0.0));
+        FVector(FittedBounds.Origin.X, FittedBounds.Origin.Y, 0.0));
 
     FVector Location = Passage.GetActorLocation() - RotatedOffset;
-    Location.Z = Passage.GetActorLocation().Z + (Bounds.BoxExtent.Z - Bounds.Origin.Z);
+    Location.Z = Passage.GetActorLocation().Z + (FittedBounds.BoxExtent.Z - FittedBounds.Origin.Z);
 
-    OutTransform = FTransform(Rotation, Location, Scale);
-    return !HasBuildingOverlap(&Mesh, OutTransform);
+    OutTransform = FTransform(Rotation, Location, FittedScale);
+    return !HasBuildingOverlap(&Mesh, GetBarrierMeshTransform(Mesh, OutTransform));
 }
 void URICConstructionComponent::UpdateBarrierPreviewPosition()
 {
@@ -1332,11 +1381,14 @@ void URICConstructionComponent::UpdateBarrierPreviewPosition()
 
     FTransform PlacementTransform;
     if (IsValid(CandidatePassage)
-        && GetBarrierPreviewTransform(*CandidatePassage, PlacementTransform))
+        && GetBarrierPlacementTransform(*CandidatePassage, SelectedBuildingClass, PlacementTransform))
     {
         SelectedPassage = CandidatePassage;
         bHasValidZonePosition = true;
-        PreviewActor->SetActorTransform(PlacementTransform);
+        if (const UStaticMeshComponent* Mesh = GetBuildingMesh(SelectedBuildingClass))
+        {
+            PreviewActor->SetActorTransform(GetBarrierMeshTransform(*Mesh, PlacementTransform));
+        }
     }
 
     PreviewActor->SetActorHiddenInGame(!bHasValidZonePosition);
