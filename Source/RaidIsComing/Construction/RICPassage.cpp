@@ -108,8 +108,11 @@ void ARICPassage::FitFallbackHighlight()
 	const FBoxSphereBounds Bounds = Plane->GetBounds();
 	if (Bounds.BoxExtent.X <= UE_SMALL_NUMBER || Bounds.BoxExtent.Y <= UE_SMALL_NUMBER) return;
 
+	// Keep the visual footprint consistent across passages.
+	constexpr double HighlightHalfWidth = 115.0;
+	constexpr double HighlightHalfDepth = 65.0;
 	const FVector Scale(
-		HalfSize.X / Bounds.BoxExtent.X, HalfSize.Y / Bounds.BoxExtent.Y, 1.0);
+		HighlightHalfWidth / Bounds.BoxExtent.X, HighlightHalfDepth / Bounds.BoxExtent.Y, 1.0);
 	HighlightMesh->SetRelativeRotation(FRotator::ZeroRotator);
 	HighlightMesh->SetRelativeScale3D(Scale);
 	HighlightMesh->SetRelativeLocation(FVector(0.0, 0.0, 2.0) - Bounds.Origin * Scale);
@@ -126,6 +129,8 @@ bool ARICPassage::BuildGroundHighlight()
 	constexpr double RaisedEdgeHeight = 8.0;
 	constexpr double AcrossStep = 12.0;
 	constexpr double AlongStep = 8.0;
+	constexpr double HighlightHalfWidth = 115.0;
+	constexpr double HighlightHalfDepth = 65.0;
 	const double MaxWidth = FMath::Max(HalfSize.X + 60.0, 230.0);
 	const double MaxDepth = FMath::Max(HalfSize.Y + 45.0, 165.0);
 
@@ -162,7 +167,7 @@ bool ARICPassage::BuildGroundHighlight()
 					else
 						Inside = Midpoint;
 				}
-				const double X = Direction * FMath::Max(0.0, Inside - Clearance);
+			const double X = Direction * FMath::Min(HighlightHalfWidth, FMath::Max(0.0, Inside - Clearance));
 				if (!GroundAt(X, Y, Height)) return false;
 				Edge = FVector(X, Y, Height + Clearance);
 				return true;
@@ -180,7 +185,7 @@ bool ARICPassage::BuildGroundHighlight()
 	for (int32 Side = 0; Side < UE_ARRAY_COUNT(Rows); ++Side)
 	{
 		const double Direction = Side == 0 ? 1.0 : -1.0;
-		for (double Depth = AlongStep; Depth <= MaxDepth; Depth += AlongStep)
+		for (double Depth = AlongStep; Depth <= HighlightHalfDepth; Depth += AlongStep)
 		{
 			if (!FindRow(Direction * Depth, Left, Right)) break;
 			Rows[Side].Add(Left);
