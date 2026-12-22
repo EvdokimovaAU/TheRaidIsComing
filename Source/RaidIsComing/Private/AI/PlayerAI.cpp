@@ -2,6 +2,7 @@
 
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "AI/EnemyAI.h"
+#include "AI/EnemyTorchbearerAI.h"
 #include "Lighting/Searchlight.h"
 #include "Lighting/DayNightManager.h"
 #include "EngineUtils.h"
@@ -118,6 +119,7 @@ void APlayerAI::OnTargetDied()
 bool APlayerAI::CanTargetEnemy(const AEnemyAI* Enemy) const
 {
     if (!IsValid(Enemy) || !Enemy->IsAlive()) return false;
+    if (Enemy->IsA<AEnemyTorchbearerAI>()) return true;
     if (!IsValid(DayNightManager) || !DayNightManager->IsNight()) return true;
 
     for (TActorIterator<ASearchlight> It(GetWorld()); It; ++It)

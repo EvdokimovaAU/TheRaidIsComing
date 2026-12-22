@@ -82,19 +82,34 @@ bool FNightTowerTargetTest::RunTest(const FString& Parameters)
         Archer->FindTarget();
         Mage->FindTarget();
         AEnemyAI* Expected = bTargetInLight ? Enemy : nullptr;
-        TestTrue(TEXT("Both towers only select currently illuminated enemies"), Archer->Target == Expected && Mage->Target == Expected);
+        if (Phase == 0)
+            Expected = Torchbearer;
+        TestTrue(TEXT("Both towers select illuminated enemies or torchbearers"), Archer->Target == Expected && Mage->Target == Expected);
         Archer->Target = Mage->Target = Enemy;
         Archer->Attack();
         Mage->Attack();
-        CheckShots(Phase == 0 ? 0 : 1);
+        CheckShots(Phase == 0 ? 0 : 2);
 
         if (Phase == 0)
         {
             Archer->Target = Mage->Target = Torchbearer;
             Archer->Attack();
             Mage->Attack();
-            CheckShots(0);
+            CheckShots(1);
             Torchbearer->Destroy();
+        }
+        else if (Phase == 2)
+        {
+            Light->Destroy();
+            auto* UnlitTorchbearer = World->SpawnActor<AEnemyTorchbearerAI>(FVector(-500, 200, 0), FRotator::ZeroRotator);
+            if (!TestNotNull(TEXT("Torchbearer spawned without searchlights"), UnlitTorchbearer)) return false;
+
+            Archer->FindTarget();
+            Mage->FindTarget();
+            TestTrue(TEXT("Both towers select a torchbearer without searchlights"), Archer->Target == UnlitTorchbearer && Mage->Target == UnlitTorchbearer);
+            Archer->Attack();
+            Mage->Attack();
+            CheckShots(3);
         }
     }
     return true;
